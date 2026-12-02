@@ -1,149 +1,260 @@
-from telegram import Update
-from telegram.ext import ContextTypes
+import logging
+import html
+import sqlite3
+
+from telegram import (
+    InlineKeyboardButton,
+    InlineKeyboardMarkup,
+)
+from telegram.constants import ParseMode
 
 import config
 import database
-import keyboards
+
+
+logger = logging.getLogger(__name__)
 
 
 # ==========================================
-# EXPOSURE CHANNEL POST
+# DATABASE HELPER
 # ==========================================
 
-async def publish_exposure(
-    context: ContextTypes.DEFAULT_TYPE,
-    report
-):
-    """
-    Publishes an approved report to the exposure channel.
-    """
+def save_exposure_message_id(report_id, message_id):
 
-    chat_id = report["scammer_chat_id"]
-    proof_link = report["proof_link"]
+    conn = database.get_connection()
+
+    try:
+        conn.execute(
+            """
+            UPDATE reports
+            SET exposure_message_id = ?,
+                updated_at = CURRENT_TIMESTAMP
+            WHERE report_id = ?
+            """,
+            (message_id, report_id)
+        )
+
+        conn.commit()
+
+    finally:
+        conn.close()
+
+
+# ==========================================
+# EXPOSURE BUTTONS
+# ==========================================
+
+def get_exposure_keyboard(report):
 
     username = report.get("scammer_username")
-    display_name = report.get("scammer_name", "Unknown")
+    chat_id = report.get("scammer_chat_id")
+    proof_link = report.get("proof_link")
 
-    total_reports = report.get("total_approved_reports", 1)
-    yd_score = report.get("yd_score", 0)
+    buttons = []
 
-    username_text = f"@{username}" if username else "Not available"
+    # View Profile
+    if username:
+        profile_link = f"https://t.me/{username.lstrip('@')}"
+    else:
+        profile_link = f"tg://user?id={chat_id}"
+
+    buttons.append([
+        InlineKeyboardButton(
+            "👤 View Profile",
+            url=profile_link
+        )
+    ])
+
+    # View Proof
+    if proof_link and proof_link.startswith(("https://", "http://")):
+        buttons.append([
+            InlineKeyboardButton(
+                "📎 View Proof",
+                url=proof_link
+            )
+        ])
+
+    # Official MM
+    buttons.append([
+        InlineKeyboardButton(
+            "🤝 Official MM",
+            url=config.OFFICIAL_MM_LINK
+        )
+    ])
+
+    # Community
+    buttons.append([
+        InlineKeyboardButton(
+            "🌐 Community",
+            url=config.COMMUNITY_LINK
+        )
+    ])
+
+    return InlineKeyboardMarkup(buttons)
+
+
+# ==========================================
+# PUBLISH EXPOSURE
+# ==========================================
+
+async def publish_exposure(context, report):
+
+    channel_id = config.EXPOSURE_LIVE_CHANNEL_ID
+
+    if not channel_id:
+        raise ValueError(
+            "EXPOSURE_LIVE_CHANNEL_ID is not configured."
+        )
+
+    report_id = report["report_id"]
+
+    username = report.get("scammer_username") or "Not Provided"
+    display_name = report.get("scammer_name") or "Unknown"
+    chat_id = report.get("scammer_chat_id")
+    amount = report.get("amount", "Not Provided")
+    currency = report.get("currency", "")
+    description = report.get("description") or "No description provided."
 
     text = (
-        "🚨 <b>REPORT OF THIS GUY</b>\n\n"
-        f"👤 <b>Name:</b> {display_name}\n"
-        f"🔖 <b>Username:</b> {username_text}\n\n"
-        f"📊 <b>Total Reports:</b> {total_reports}\n"
-        f"⚠️ <b>YD Score:</b> {yd_score}\n\n"
-        "⚠️ Avoid making deals without proper verification. "
-        "Review the available proof and stay alert.\n\n"
-        f"<code>Report ID: {report['report_id']}</code>"
+        "🚨 <b>REPORT OF THIS GUY</b>\n"
+        "━━━━━━━━━━━━━━━━━━\n\n"
+        f"🆔 <b>Report ID:</b> "
+        f"<code>{html.escape(str(report_id))}</code>\n"
+        f"👤 <b>Username:</b> @{html.escape(str(username).lstrip('@'))}\n"
+        f"📛 <b>Name:</b> {html.escape(str(display_name))}\n"
+        f"🆔 <b>Chat ID:</b> <code>{html.escape(str(chat_id))}</code>\n"
+        f"💰 <b>Reported Amount:</b> "
+        f"{html.escape(str(amount))} {html.escape(str(currency))}\n\n"
+        "📝 <b>Report Details:</b>\n"
+        f"{html.escape(str(description))}\n\n"
+        "━━━━━━━━━━━━━━━━━━\n"
+        "⚠️ <i>This post contains a user-submitted allegation. "
+        "Please review the available evidence independently. "
+        "Do not harass or contact anyone based on this post.</i>\n\n"
+        "🛡️ <b>EXPOSE MAFIA</b>"
     )
 
-    reply_markup = keyboards.exposure_keyboard(
-        chat_id=chat_id,
-        proof_link=proof_link,
-        mm_link=config.OFFICIAL_MM_LINK,
-        community_link=config.COMMUNITY_LINK
+    message = await context.bot.send_message(
+        chat_id=channel_id,
+        text=text,
+        parse_mode=ParseMode.HTML,
+        reply_markup=get_exposure_keyboard(report),
+        disable_web_page_preview=True
     )
 
-    banner = config.EXPOSURE_BANNER
+    save_exposure_message_id(
+        report_id,
+        message.message_id
+    )
 
-    if banner:
+    logger.info(
+        "Exposure published for report %s",
+        report_id
+    )
 
-        message = await context.bot.send_photo(
-            chat_id=config.EXPOSURE_LIVE_CHANNEL_ID,
-            photo=banner,
-            caption=text,
-            parse_mode="HTML",
-            reply_markup=reply_markup
-        )
-
-    else:
-
-        message = await context.bot.send_message(
-            chat_id=config.EXPOSURE_LIVE_CHANNEL_ID,
-            text=text,
-            parse_mode="HTML",
-            reply_markup=reply_markup
-        )
-
-    return message.message_id
+    return message
 
 
 # ==========================================
-# APPEAL CLEARED POST
+# APPEAL CLEARED BUTTON
 # ==========================================
 
-async def publish_appeal_cleared(
-    context: ContextTypes.DEFAULT_TYPE,
-    report
-):
-    """
-    Edits the existing exposure post after a successful appeal.
-    """
+def get_appeal_cleared_keyboard():
 
+    return InlineKeyboardMarkup([
+        [
+            InlineKeyboardButton(
+                "🤝 Official MM",
+                url=config.OFFICIAL_MM_LINK
+            )
+        ]
+    ])
+
+
+# ==========================================
+# PUBLISH APPEAL CLEARED
+# ==========================================
+
+async def publish_appeal_cleared(context, report):
+
+    channel_id = config.EXPOSURE_LIVE_CHANNEL_ID
     message_id = report.get("exposure_message_id")
 
+    if not channel_id:
+        raise ValueError(
+            "EXPOSURE_LIVE_CHANNEL_ID is not configured."
+        )
+
     if not message_id:
-        raise ValueError("Exposure message ID not found.")
-
-    chat_id = report["scammer_chat_id"]
-
-    username = report.get("scammer_username")
-    display_name = report.get("scammer_name", "Unknown")
-
-    username_text = f"@{username}" if username else "Not available"
+        raise ValueError(
+            "Original exposure message ID not found."
+        )
 
     text = (
-        "⚖️ <b>THIS GUY IS NOT A SCAMMER.</b>\n\n"
-        f"👤 <b>Name:</b> {display_name}\n"
-        f"🔖 <b>Username:</b> {username_text}\n"
-        f"🆔 <b>Chat ID:</b> <code>({chat_id})</code>"
+        "✅ <b>THIS GUY IS NOT A SCAMMER</b>\n"
+        "━━━━━━━━━━━━━━━━━━\n\n"
+        f"🆔 <b>Report ID:</b> "
+        f"<code>{html.escape(str(report['report_id']))}</code>\n\n"
+        "The appeal for this report has been reviewed "
+        "and approved by the administration.\n\n"
+        "The previous report details and proof are no longer displayed.\n\n"
+        "━━━━━━━━━━━━━━━━━━\n"
+        "🛡️ <b>EXPOSE MAFIA</b>"
     )
 
-    keyboard = keyboards.appeal_cleared_keyboard(
-        config.OFFICIAL_MM_LINK
-    )
+    try:
 
-    banner = config.APPEAL_CLEARED_BANNER
-
-    if banner:
-
-        await context.bot.edit_message_media(
-            chat_id=config.EXPOSURE_LIVE_CHANNEL_ID,
+        message = await context.bot.edit_message_text(
+            chat_id=channel_id,
             message_id=message_id,
-            media={
-                "type": "photo",
-                "media": banner,
-                "caption": text,
-                "parse_mode": "HTML"
-            },
-            reply_markup=keyboard
+            text=text,
+            parse_mode=ParseMode.HTML,
+            reply_markup=get_appeal_cleared_keyboard(),
+            disable_web_page_preview=True
         )
 
-    else:
-
-        await context.bot.edit_message_caption(
-            chat_id=config.EXPOSURE_LIVE_CHANNEL_ID,
-            message_id=message_id,
-            caption=text,
-            parse_mode="HTML",
-            reply_markup=keyboard
+        logger.info(
+            "Exposure post updated after appeal: %s",
+            report["report_id"]
         )
+
+        return message
+
+    except Exception:
+
+        logger.exception(
+            "Could not update exposure post after appeal."
+        )
+
+        raise
 
 
 # ==========================================
-# REMOVE EXPOSURE POST BUTTONS
+# GET EXPOSURE MESSAGE ID
 # ==========================================
 
-async def remove_exposure_buttons(
-    context: ContextTypes.DEFAULT_TYPE,
-    message_id
-):
+def get_exposure_message_id(report_id):
 
-    await context.bot.edit_message_reply_markup(
-        chat_id=config.EXPOSURE_LIVE_CHANNEL_ID,
-        message_id=message_id,
-        reply_markup=None
-    )
+    conn = database.get_connection()
+
+    try:
+
+        row = conn.execute(
+            """
+            SELECT exposure_message_id
+            FROM reports
+            WHERE report_id = ?
+            """,
+            (report_id,)
+        ).fetchone()
+
+        if row:
+            return row[0]
+
+        return None
+
+    finally:
+        conn.close()
+
+
+logger.info("Channel handlers loaded.")
