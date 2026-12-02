@@ -1,5 +1,63 @@
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup
 
+import config
+
+
+# ==========================================
+# BUTTON STYLE HELPERS
+# ==========================================
+
+def blue(text, callback_data=None, url=None):
+    return InlineKeyboardButton(
+        text=text,
+        callback_data=callback_data,
+        url=url,
+        style="primary"
+    )
+
+
+def green(text, callback_data=None, url=None):
+    return InlineKeyboardButton(
+        text=text,
+        callback_data=callback_data,
+        url=url,
+        style="success"
+    )
+
+
+def red(text, callback_data=None, url=None):
+    return InlineKeyboardButton(
+        text=text,
+        callback_data=callback_data,
+        url=url,
+        style="danger"
+    )
+
+
+# ==========================================
+# FORCE JOIN KEYBOARD
+# ==========================================
+
+def force_join_keyboard(*args, **kwargs):
+
+    rows = []
+
+    channels = [
+        ("📢 Main Channel", config.MAIN_CHANNEL_LINK),
+        ("🚨 Expose Channel", config.EXPOSE_CHANNEL_LINK),
+        ("👥 Main Community", config.MAIN_GROUP_LINK),
+    ]
+
+    for title, link in channels:
+        if link:
+            rows.append([blue(title, url=link)])
+
+    rows.append([
+        green("✅ VERIFY MEMBERSHIP", callback_data="check_join")
+    ])
+
+    return InlineKeyboardMarkup(rows)
+
 
 # ==========================================
 # MAIN MENU
@@ -8,344 +66,143 @@ from telegram import InlineKeyboardButton, InlineKeyboardMarkup
 def main_menu_keyboard():
 
     keyboard = [
+
         [
-            InlineKeyboardButton(
-                "🚨 Create a Report",
-                callback_data="create_report"
-            )
+            red("🚨 CREATE A REPORT", callback_data="create_report")
         ],
+
         [
-            InlineKeyboardButton(
-                "⚖️ Appeal",
-                callback_data="appeal_menu"
-            ),
-            InlineKeyboardButton(
-                "🔍 Search Scammer",
-                callback_data="search_scammer"
-            )
+            blue("⚖️ APPEAL", callback_data="appeal_menu"),
+            blue("🔍 SEARCH REPORT", callback_data="search_scammer")
         ],
+
         [
-            InlineKeyboardButton(
-                "🤝 Official MM",
-                callback_data="official_mm"
-            )
+            green("🤝 OFFICIAL MM", url=config.OFFICIAL_MM_LINK)
         ],
+
         [
-            InlineKeyboardButton(
-                "➕ Add to Any Group",
-                callback_data="add_to_group"
-            )
-        ]
+            blue("➕ ADD TO GROUP", callback_data="add_to_group")
+        ],
+
     ]
 
     return InlineKeyboardMarkup(keyboard)
 
 
 # ==========================================
-# FORCE JOIN
-# ==========================================
-
-def force_join_keyboard(
-    main_link,
-    expose_link,
-    group_link
-):
-
-    keyboard = [
-        [
-            InlineKeyboardButton(
-                "📢 Main Channel",
-                url=main_link
-            )
-        ],
-        [
-            InlineKeyboardButton(
-                "🚨 Expose Channel",
-                url=expose_link
-            )
-        ],
-        [
-            InlineKeyboardButton(
-                "👥 Main Group",
-                url=group_link
-            )
-        ],
-        [
-            InlineKeyboardButton(
-                "✅ Verify Membership",
-                callback_data="verify_membership"
-            )
-        ]
-    ]
-
-    return InlineKeyboardMarkup(keyboard)
-
-
-# ==========================================
-# REPORT CURRENCY
-# ==========================================
-
-def currency_keyboard():
-
-    keyboard = [
-        [
-            InlineKeyboardButton(
-                "🇮🇳 INR",
-                callback_data="currency_INR"
-            ),
-            InlineKeyboardButton(
-                "💵 USDT",
-                callback_data="currency_USDT"
-            )
-        ]
-    ]
-
-    return InlineKeyboardMarkup(keyboard)
-
-
-# ==========================================
-# SKIP USERNAME
+# REPORT FLOW
 # ==========================================
 
 def skip_keyboard():
 
-    keyboard = [
+    return InlineKeyboardMarkup([
         [
-            InlineKeyboardButton(
-                "⏭ Skip Username",
-                callback_data="skip_username"
-            )
+            blue("⏭ SKIP", callback_data="skip")
+        ],
+        [
+            red("✖ CANCEL", callback_data="cancel")
         ]
-    ]
-
-    return InlineKeyboardMarkup(keyboard)
+    ])
 
 
-# ==========================================
-# REPORT CONFIRMATION
-# ==========================================
+def cancel_keyboard():
+
+    return InlineKeyboardMarkup([
+        [
+            red("✖ CANCEL REPORT", callback_data="cancel")
+        ]
+    ])
+
+
+def currency_keyboard():
+
+    return InlineKeyboardMarkup([
+        [
+            blue("🇮🇳 INR", callback_data="currency_INR"),
+            green("💵 USDT", callback_data="currency_USDT")
+        ],
+        [
+            red("✖ CANCEL", callback_data="cancel")
+        ]
+    ])
+
 
 def report_confirmation_keyboard():
 
-    keyboard = [
+    return InlineKeyboardMarkup([
         [
-            InlineKeyboardButton(
-                "✅ Submit Report",
-                callback_data="submit_report"
-            )
+            green("✅ SUBMIT REPORT", callback_data="submit_report")
         ],
         [
-            InlineKeyboardButton(
-                "❌ Cancel",
-                callback_data="cancel_report"
-            )
+            red("✖ CANCEL", callback_data="cancel")
         ]
-    ]
-
-    return InlineKeyboardMarkup(keyboard)
+    ])
 
 
 # ==========================================
-# APPEAL REPORT LIST
+# APPEAL KEYBOARDS
 # ==========================================
 
 def appeal_report_keyboard(reports):
 
-    keyboard = []
+    rows = []
 
     for report in reports:
 
-        keyboard.append([
-            InlineKeyboardButton(
-                f"📄 {report['report_id']} - Appeal",
-                callback_data=f"appeal_{report['report_id']}"
-            )
-        ])
+        report_id = report.get("report_id")
 
-    keyboard.append([
-        InlineKeyboardButton(
-            "🔙 Main Menu",
-            callback_data="main_menu"
-        )
+        if report_id:
+            rows.append([
+                blue(
+                    f"📄 {report_id}",
+                    callback_data=f"appeal_{report_id}"
+                )
+            ])
+
+    rows.append([
+        red("⬅ BACK", callback_data="back_to_menu")
     ])
 
-    return InlineKeyboardMarkup(keyboard)
+    return InlineKeyboardMarkup(rows)
 
-
-# ==========================================
-# APPEAL CONFIRMATION
-# ==========================================
 
 def appeal_confirmation_keyboard():
 
-    keyboard = [
+    return InlineKeyboardMarkup([
         [
-            InlineKeyboardButton(
-                "✅ Submit Appeal",
-                callback_data="submit_appeal"
+            green("✅ SUBMIT APPEAL", callback_data="submit_appeal")
+        ],
+        [
+            red("✖ CANCEL", callback_data="cancel")
+        ]
+    ])
+
+
+def appeal_review_keyboard(appeal_id):
+
+    return InlineKeyboardMarkup([
+        [
+            green(
+                "✅ APPROVE APPEAL",
+                callback_data=f"approve_appeal_{appeal_id}"
             )
         ],
         [
-            InlineKeyboardButton(
-                "❌ Cancel",
-                callback_data="cancel_appeal"
+            red(
+                "❌ REJECT APPEAL",
+                callback_data=f"reject_appeal_{appeal_id}"
             )
         ]
-    ]
+    ])
 
-    return InlineKeyboardMarkup(keyboard)
-
-
-# ==========================================
-# SEARCH RESULTS
-# ==========================================
-
-def scammer_profile_keyboard(chat_id):
-
-    profile_link = f"tg://openmessage?user_id={chat_id}"
-
-    keyboard = [
-        [
-            InlineKeyboardButton(
-                "👤 View Profile",
-                url=profile_link
-            )
-        ],
-        [
-            InlineKeyboardButton(
-                "🔙 Main Menu",
-                callback_data="main_menu"
-            )
-        ]
-    ]
-
-    return InlineKeyboardMarkup(keyboard)
-
-
-# ==========================================
-# EXPOSURE POST BUTTONS
-# ==========================================
-
-def exposure_keyboard(
-    chat_id,
-    proof_link,
-    mm_link,
-    community_link
-):
-
-    profile_link = f"tg://openmessage?user_id={chat_id}"
-
-    keyboard = [
-        [
-            InlineKeyboardButton(
-                "👤 Scammer",
-                url=profile_link
-            ),
-            InlineKeyboardButton(
-                "📂 View Proof",
-                url=proof_link
-            )
-        ],
-        [
-            InlineKeyboardButton(
-                "🤝 Official MM",
-                url=mm_link
-            ),
-            InlineKeyboardButton(
-                "👥 Community",
-                url=community_link
-            )
-        ]
-    ]
-
-    return InlineKeyboardMarkup(keyboard)
-
-
-# ==========================================
-# APPEAL CLEARED POST
-# ==========================================
 
 def appeal_cleared_keyboard(mm_link):
 
-    keyboard = [
+    return InlineKeyboardMarkup([
         [
-            InlineKeyboardButton(
-                "🤝 USE OFFICIAL MM",
-                url=mm_link
-            )
+            green("🤝 USE OFFICIAL MM", url=mm_link)
         ]
-    ]
-
-    return InlineKeyboardMarkup(keyboard)
-
-
-# ==========================================
-# ADMIN MAIN PANEL
-# ==========================================
-
-def admin_panel_keyboard(is_super_admin=False):
-
-    keyboard = [
-        [
-            InlineKeyboardButton(
-                "📊 Dashboard",
-                callback_data="admin_dashboard"
-            )
-        ],
-        [
-            InlineKeyboardButton(
-                "📋 Report Management",
-                callback_data="report_management"
-            ),
-            InlineKeyboardButton(
-                "⚖️ Appeal Management",
-                callback_data="appeal_management"
-            )
-        ],
-        [
-            InlineKeyboardButton(
-                "👥 User Management",
-                callback_data="user_management"
-            )
-        ]
-    ]
-
-    if is_super_admin:
-
-        keyboard.extend([
-            [
-                InlineKeyboardButton(
-                    "📢 Broadcast",
-                    callback_data="admin_broadcast"
-                )
-            ],
-            [
-                InlineKeyboardButton(
-                    "💾 Backup & Restore",
-                    callback_data="backup_restore"
-                )
-            ],
-            [
-                InlineKeyboardButton(
-                    "🛡 Admin Management",
-                    callback_data="admin_management"
-                )
-            ],
-            [
-                InlineKeyboardButton(
-                    "📜 Admin Activity History",
-                    callback_data="admin_activity"
-                )
-            ],
-            [
-                InlineKeyboardButton(
-                    "🖼 Image & Banner Management",
-                    callback_data="banner_management"
-                )
-            ]
-        ])
-
-    return InlineKeyboardMarkup(keyboard)
+    ])
 
 
 # ==========================================
@@ -354,398 +211,300 @@ def admin_panel_keyboard(is_super_admin=False):
 
 def report_review_keyboard(report_id):
 
-    keyboard = [
+    return InlineKeyboardMarkup([
         [
-            InlineKeyboardButton(
-                "✅ Approve Report",
+            green(
+                "✅ APPROVE REPORT",
                 callback_data=f"approve_report_{report_id}"
             )
         ],
         [
-            InlineKeyboardButton(
-                "❌ Reject Report",
+            red(
+                "❌ REJECT REPORT",
                 callback_data=f"reject_report_{report_id}"
             )
         ]
-    ]
-
-    return InlineKeyboardMarkup(keyboard)
+    ])
 
 
 # ==========================================
-# REJECTION OPTIONS
+# ADMIN PANEL
 # ==========================================
 
-def rejection_keyboard(report_id):
+def admin_panel_keyboard():
 
     keyboard = [
+
         [
-            InlineKeyboardButton(
-                "⚡ Quick Reject",
-                callback_data=f"quick_reject_{report_id}"
-            )
+            blue("📊 DASHBOARD", callback_data="admin_dashboard")
         ],
+
         [
-            InlineKeyboardButton(
-                "📝 Add Review Note",
-                callback_data=f"review_note_{report_id}"
-            )
+            blue("📋 REPORT MANAGEMENT", callback_data="report_management")
         ],
+
         [
-            InlineKeyboardButton(
-                "🔙 Back",
-                callback_data=f"review_back_{report_id}"
-            )
+            blue("⚖️ APPEAL MANAGEMENT", callback_data="appeal_management")
+        ],
+
+        [
+            blue("👥 USER MANAGEMENT", callback_data="user_management")
+        ],
+
+        [
+            blue("🔎 SEARCH USER", callback_data="search_user")
+        ],
+
+        [
+            blue("📢 BROADCAST", callback_data="broadcast_menu")
+        ],
+
+        [
+            blue("💾 BACKUP & RESTORE", callback_data="backup_menu")
+        ],
+
+        [
+            red("⬅ CLOSE PANEL", callback_data="close_admin")
         ]
+
     ]
 
     return InlineKeyboardMarkup(keyboard)
 
 
 # ==========================================
-# REVIEW NOTE CONFIRMATION
+# ADMIN MANAGEMENT
 # ==========================================
 
-def review_note_confirmation_keyboard(report_id):
+def admin_management_keyboard():
 
-    keyboard = [
+    return InlineKeyboardMarkup([
         [
-            InlineKeyboardButton(
-                "✅ Confirm Rejection",
-                callback_data=f"confirm_reject_{report_id}"
-            )
+            green("➕ ADD MODERATOR", callback_data="add_moderator")
         ],
         [
-            InlineKeyboardButton(
-                "❌ Cancel",
-                callback_data=f"cancel_reject_{report_id}"
-            )
+            red("➖ REMOVE MODERATOR", callback_data="remove_moderator")
+        ],
+        [
+            blue("👥 MODERATOR LIST", callback_data="moderator_list")
+        ],
+        [
+            blue("🛡 SUPER ADMIN LIST", callback_data="super_admin_list")
+        ],
+        [
+            blue("⬅ BACK", callback_data="admin_panel")
         ]
-    ]
-
-    return InlineKeyboardMarkup(keyboard)
+    ])
 
 
-# ==========================================
-# APPEAL REVIEW
-# ==========================================
+def moderator_confirmation_keyboard():
 
-def appeal_review_keyboard(appeal_id):
-
-    keyboard = [
+    return InlineKeyboardMarkup([
         [
-            InlineKeyboardButton(
-                "✅ Approve Appeal",
-                callback_data=f"approve_appeal_{appeal_id}"
-            )
+            green("✅ CONFIRM", callback_data="confirm_add_moderator")
         ],
         [
-            InlineKeyboardButton(
-                "❌ Reject Appeal",
-                callback_data=f"reject_appeal_{appeal_id}"
-            )
+            red("✖ CANCEL", callback_data="cancel")
         ]
-    ]
-
-    return InlineKeyboardMarkup(keyboard)
+    ])
 
 
-# ==========================================
-# MODERATOR MANAGEMENT
-# ==========================================
+def remove_moderator_keyboard(moderators):
 
-def moderator_management_keyboard():
-
-    keyboard = [
-        [
-            InlineKeyboardButton(
-                "➕ Add Moderator",
-                callback_data="add_moderator"
-            )
-        ],
-        [
-            InlineKeyboardButton(
-                "➖ Remove Moderator",
-                callback_data="remove_moderator"
-            )
-        ],
-        [
-            InlineKeyboardButton(
-                "📋 Moderator List",
-                callback_data="moderator_list"
-            )
-        ],
-        [
-            InlineKeyboardButton(
-                "👑 Super Admin List",
-                callback_data="super_admin_list"
-            )
-        ]
-    ]
-
-    return InlineKeyboardMarkup(keyboard)
-
-
-# ==========================================
-# MODERATOR SELECTION
-# ==========================================
-
-def moderator_list_keyboard(moderators):
-
-    keyboard = []
+    rows = []
 
     for moderator in moderators:
 
-        name = (
-            moderator.get("username")
-            or moderator.get("first_name")
-            or "Unknown"
-        )
+        user_id = moderator.get("user_id")
 
-        keyboard.append([
-            InlineKeyboardButton(
-                f"👤 {name} | {moderator['user_id']}",
-                callback_data=f"select_mod_{moderator['user_id']}"
-            )
-        ])
+        if user_id:
+            rows.append([
+                red(
+                    f"➖ {moderator.get('first_name') or user_id}",
+                    callback_data=f"select_remove_moderator_{user_id}"
+                )
+            ])
 
-    return InlineKeyboardMarkup(keyboard)
+    rows.append([
+        blue("⬅ BACK", callback_data="admin_management")
+    ])
+
+    return InlineKeyboardMarkup(rows)
 
 
 # ==========================================
-# REMOVE MODERATOR CONFIRMATION
+# DASHBOARD
 # ==========================================
 
-def remove_moderator_confirmation_keyboard(user_id):
+def dashboard_keyboard():
 
-    keyboard = [
+    return InlineKeyboardMarkup([
         [
-            InlineKeyboardButton(
-                "✅ Confirm Remove",
-                callback_data=f"confirm_remove_mod_{user_id}"
-            )
+            blue("🔄 REFRESH", callback_data="admin_dashboard")
         ],
         [
-            InlineKeyboardButton(
-                "❌ Cancel",
-                callback_data="admin_management"
-            )
+            blue("⬅ ADMIN PANEL", callback_data="admin_panel")
         ]
-    ]
-
-    return InlineKeyboardMarkup(keyboard)
+    ])
 
 
 # ==========================================
-# BROADCAST MENU
+# REPORT MANAGEMENT
+# ==========================================
+
+def report_management_keyboard():
+
+    return InlineKeyboardMarkup([
+        [
+            blue("⏳ PENDING REPORTS", callback_data="pending_reports")
+        ],
+        [
+            green("✅ APPROVED REPORTS", callback_data="approved_reports")
+        ],
+        [
+            red("❌ REJECTED REPORTS", callback_data="rejected_reports")
+        ],
+        [
+            blue("⬅ ADMIN PANEL", callback_data="admin_panel")
+        ]
+    ])
+
+
+# ==========================================
+# BACKUP KEYBOARD
+# ==========================================
+
+def backup_keyboard():
+
+    return InlineKeyboardMarkup([
+        [
+            green("💾 CREATE BACKUP", callback_data="create_backup")
+        ],
+        [
+            blue("📤 RESTORE BACKUP", callback_data="restore_backup")
+        ],
+        [
+            blue("⬅ ADMIN PANEL", callback_data="admin_panel")
+        ]
+    ])
+
+
+def confirmation_keyboard():
+
+    return InlineKeyboardMarkup([
+        [
+            green("✅ CONFIRM", callback_data="confirm")
+        ],
+        [
+            red("✖ CANCEL", callback_data="cancel")
+        ]
+    ])
+
+
+# ==========================================
+# BROADCAST KEYBOARD
 # ==========================================
 
 def broadcast_keyboard():
 
-    keyboard = [
+    return InlineKeyboardMarkup([
         [
-            InlineKeyboardButton(
-                "👥 Broadcast to All Users",
-                callback_data="broadcast_users"
-            )
+            blue("👤 BROADCAST TO USERS", callback_data="broadcast_users")
         ],
         [
-            InlineKeyboardButton(
-                "📢 Broadcast to Groups",
-                callback_data="broadcast_groups"
-            )
+            blue("👥 BROADCAST TO GROUPS", callback_data="broadcast_groups")
+        ],
+        [
+            red("✖ CANCEL", callback_data="cancel")
         ]
-    ]
+    ])
 
-    return InlineKeyboardMarkup(keyboard)
-
-
-# ==========================================
-# BROADCAST CONFIRMATION
-# ==========================================
 
 def broadcast_confirmation_keyboard():
 
-    keyboard = [
+    return InlineKeyboardMarkup([
         [
-            InlineKeyboardButton(
-                "✅ Confirm Broadcast",
-                callback_data="confirm_broadcast"
-            )
+            green("🚀 START BROADCAST", callback_data="confirm_broadcast")
         ],
         [
-            InlineKeyboardButton(
-                "❌ Cancel",
-                callback_data="cancel_broadcast"
-            )
+            red("✖ CANCEL", callback_data="cancel_broadcast")
         ]
-    ]
-
-    return InlineKeyboardMarkup(keyboard)
-
-
-# ==========================================
-# BROADCAST CONTROL
-# ==========================================
-
-def broadcast_control_keyboard():
-
-    keyboard = [
-        [
-            InlineKeyboardButton(
-                "⏸ Pause",
-                callback_data="pause_broadcast"
-            ),
-            InlineKeyboardButton(
-                "▶️ Resume",
-                callback_data="resume_broadcast"
-            )
-        ],
-        [
-            InlineKeyboardButton(
-                "❌ Cancel Broadcast",
-                callback_data="stop_broadcast"
-            )
-        ]
-    ]
-
-    return InlineKeyboardMarkup(keyboard)
-
-
-# ==========================================
-# BACKUP & RESTORE
-# ==========================================
-
-def backup_restore_keyboard():
-
-    keyboard = [
-        [
-            InlineKeyboardButton(
-                "💾 Manual Backup",
-                callback_data="manual_backup"
-            )
-        ],
-        [
-            InlineKeyboardButton(
-                "♻️ Restore Database",
-                callback_data="restore_database"
-            )
-        ]
-    ]
-
-    return InlineKeyboardMarkup(keyboard)
-
-
-# ==========================================
-# BANNER MANAGEMENT
-# ==========================================
-
-def banner_management_keyboard():
-
-    keyboard = [
-        [
-            InlineKeyboardButton(
-                "👋 Welcome Banner",
-                callback_data="welcome_banner"
-            )
-        ],
-        [
-            InlineKeyboardButton(
-                "🚨 Exposure Banner",
-                callback_data="exposure_banner"
-            )
-        ],
-        [
-            InlineKeyboardButton(
-                "⚖️ Appeal Cleared Banner",
-                callback_data="appeal_banner"
-            )
-        ]
-    ]
-
-    return InlineKeyboardMarkup(keyboard)
-
-
-# ==========================================
-# CONFIRMATION KEYBOARD
-# ==========================================
-
-def confirmation_keyboard(confirm_data, cancel_data):
-
-    keyboard = [
-        [
-            InlineKeyboardButton(
-                "✅ Confirm",
-                callback_data=confirm_data
-            ),
-            InlineKeyboardButton(
-                "❌ Cancel",
-                callback_data=cancel_data
-            )
-        ]
-    ]
-
-    return InlineKeyboardMarkup(keyboard)
-
-
-# ==========================================
-# PAGINATION
-# ==========================================
-
-def pagination_keyboard(
-    page,
-    total_pages,
-    prefix
-):
-
-    keyboard = []
-
-    buttons = []
-
-    if page > 1:
-
-        buttons.append(
-            InlineKeyboardButton(
-                "⬅️ Previous",
-                callback_data=f"{prefix}_{page - 1}"
-            )
-        )
-
-    if page < total_pages:
-
-        buttons.append(
-            InlineKeyboardButton(
-                "Next ➡️",
-                callback_data=f"{prefix}_{page + 1}"
-            )
-        )
-
-    if buttons:
-        keyboard.append(buttons)
-
-    keyboard.append([
-        InlineKeyboardButton(
-            "🏠 Main Menu",
-            callback_data="main_menu"
-        )
     ])
 
-    return InlineKeyboardMarkup(keyboard)
-
 
 # ==========================================
-# BACK TO MAIN MENU
+# ADD TO GROUP
 # ==========================================
 
-def back_to_main_keyboard():
+def add_to_group_keyboard():
 
-    keyboard = [
+    return InlineKeyboardMarkup([
         [
-            InlineKeyboardButton(
-                "🔙 Main Menu",
-                callback_data="main_menu"
+            blue(
+                "➕ ADD BOT TO GROUP",
+                url=f"https://t.me/{config.BOT_USERNAME}?startgroup=true"
             )
+        ],
+        [
+            blue("⬅ BACK TO MENU", callback_data="back_to_menu")
         ]
-    ]
+    ])
 
-    return InlineKeyboardMarkup(keyboard)
+
+# ==========================================
+# SEARCH KEYBOARD
+# ==========================================
+
+def search_keyboard():
+
+    return InlineKeyboardMarkup([
+        [
+            red("✖ CANCEL SEARCH", callback_data="cancel")
+        ]
+    ])
+
+
+# ==========================================
+# BACK BUTTON
+# ==========================================
+
+def back_keyboard(callback_data="back_to_menu"):
+
+    return InlineKeyboardMarkup([
+        [
+            blue("⬅ BACK", callback_data=callback_data)
+        ]
+    ])
+
+
+# ==========================================
+# CLOSE BUTTON
+# ==========================================
+
+def close_keyboard():
+
+    return InlineKeyboardMarkup([
+        [
+            red("✖ CLOSE", callback_data="close")
+        ]
+    ])
+
+
+# ==========================================
+# ALIAS FUNCTIONS
+# ==========================================
+
+def get_main_menu():
+    return main_menu_keyboard()
+
+
+def admin_keyboard():
+    return admin_panel_keyboard()
+
+
+def get_admin_keyboard():
+    return admin_panel_keyboard()
+
+
+def get_force_join_keyboard():
+    return force_join_keyboard()
