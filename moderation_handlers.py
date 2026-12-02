@@ -1,13 +1,12 @@
 import logging
+import html
 import sqlite3
 
 from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup
+from telegram.constants import ParseMode
 from telegram.ext import (
     ContextTypes,
     CallbackQueryHandler,
-    MessageHandler,
-    CommandHandler,
-    filters,
 )
 
 import config
@@ -20,15 +19,31 @@ logger = logging.getLogger(__name__)
 
 
 # ==========================================
+# ADMIN AUTHENTICATION
+# ==========================================
+
+def is_super_admin(user_id):
+    return user_id in config.SUPER_ADMIN_IDS
+
+
+def is_admin(user_id):
+    return (
+        is_super_admin(user_id)
+        or database.is_moderator(user_id)
+    )
+
+
+# ==========================================
 # DATABASE HELPERS
 # ==========================================
 
-def fetch_report(report_id):
+def get_report(report_id):
 
     conn = database.get_connection()
     conn.row_factory = sqlite3.Row
 
     try:
+
         row = conn.execute(
             """
             SELECT *
@@ -50,6 +65,7 @@ def get_pending_reports():
     conn.row_factory = sqlite3.Row
 
     try:
+
         rows = conn.execute(
             """
             SELECT *
@@ -65,55 +81,20 @@ def get_pending_reports():
         conn.close()
 
 
-def update_report_status(report_id, status, message_id=None):
-
-    conn = database.get_connection()
-
-    try:
-        conn.execute(
-            """
-            UPDATE reports
-            SET status = ?,
-                exposure_message_id = COALESCE(?, exposure_message_id),
-                updated_at = CURRENT_TIMESTAMP
-            WHERE report_id = ?
-            """,
-            (status, message_id, report_id)
-        )
-
-        conn.commit()
-
-    finally:
-        conn.close()
-
-
-# ==========================================
-# ADMIN AUTHENTICATION
-# ==========================================
-
-def is_admin(user_id):
-
-    return (
-        user_id in config.SUPER_ADMIN_IDS
-        or database.is_moderator(user_id)
-    )
-
-
 # ==========================================
 # ADMIN ACTIVITY LOG
 # ==========================================
 
 def save_admin_activity(
-    admin_id,
-    admin_username,
+    admin,
     action,
     report_id,
     details
 ):
 
     database.log_admin_activity(
-        admin_id=admin_id,
-        admin_username=admin_username,
+        admin_id=admin.id,
+        admin_username=admin.username,
         action=action,
         target_id=report_id,
         details=details
@@ -135,23 +116,15 @@ async def send_admin_log(
     if not config.ADMIN_LOG_CHANNEL_ID:
         return
 
-    username = report.get("scammer_username")
-
-    username_text = (
-        f"@{username}" if username else "Not available"
-    )
-
     text = (
-        "📋 <b>EXPOSE MAFIA - ADMIN LOG</b>\n\n"
-        f"🆔 <b>Report ID:</b> {report['report_id']}\n"
-        f"👤 <b>Scammer:</b> {username_text}\n"
-        f"🆔 <b>Scammer Chat ID:</b> "
-        f"{report['scammer_chat_id']}\n\n"
-        f"🛡 <b>Admin:</b> "
-        f"@{admin.username or 'No Username'}\n"
-        f"🆔 <b>Admin ID:</b> {admin.id}\n"
-        f"📌 <b>Status:</b> {status}\n"
-        f"📝 <b>Note:</b> {note}"
+        "📋 <b>EXPOSE MAFIA - REPORT REVIEW</b>\n\n"
+        f"Report ID: <code>{html.escape(str(report['report_id']))}</code>\n"
+        f"Scammer Username: @{html.escape(report.get('scammer_username') or 'Not Provided')}\n"
+        f"Scammer Chat ID: <code>{html.escape(str(report['scammer_chat_id']))}</code>\n\n"
+        f"Decision: <b>{status}</b>\n"
+        f"Admin: @{html.escape(admin.username or 'No Username')}\n"
+        f"Admin ID: <code>{admin.id}</code>\n"
+        f"Note: {html.escape(note)}"
     )
 
     try:
@@ -159,15 +132,43 @@ async def send_admin_log(
         await context.bot.send_message(
             chat_id=config.ADMIN_LOG_CHANNEL_ID,
             text=text,
-            parse_mode="HTML"
+            parse_mode=ParseMode.HTML
         )
 
     except Exception:
-        logger.exception("Admin log channel message failed")
+
+        logger.exception("Admin log channel message failed.")
 
 
 # ==========================================
-# PENDING REPORT LIST
+# REPORT MANAGEMENT
+# ==========================================
+
+async def report_management(
+    update: Update,
+    context: ContextTypes.DEFAULT_TYPE
+):
+
+    query = update.callback_query
+
+    await query.answer()
+
+    if query.message.chat.type != "private":
+        return
+
+    if not is_admin(query.from_user.id):
+        return
+
+    await query.message.reply_text(
+        "📋 <b>REPORT MANAGEMENT</b>\n\n"
+        "Select the report category:",
+        parse_mode=ParseMode.HTML,
+        reply_markup=keyboards.report_management_keyboard()
+    )
+
+
+# ==========================================
+# PENDING REPORTS
 # ==========================================
 
 async def pending_reports(
@@ -176,52 +177,167 @@ async def pending_reports(
 ):
 
     query = update.callback_query
-    admin = query.from_user
 
     await query.answer()
 
     if query.message.chat.type != "private":
         return
 
-    if not is_admin(admin.id):
-        await query.message.reply_text("⛔ Access denied.")
+    if not is_admin(query.from_user.id):
         return
 
     reports = get_pending_reports()
 
     if not reports:
+
         await query.message.reply_text(
             "✅ No pending reports found."
         )
+
         return
 
     await query.message.reply_text(
-        f"📋 Pending Reports: {len(reports)}"
+        f"⏳ <b>PENDING REPORTS: {len(reports)}</b>",
+        parse_mode=ParseMode.HTML
     )
 
     for report in reports:
 
+        report_id = report["report_id"]
+
         text = (
-            "🚨 <b>NEW REPORT</b>\n\n"
-            f"📄 <b>Report ID:</b> {report['report_id']}\n"
-            f"👤 <b>Username:</b> "
-            f"@{report.get('scammer_username') or 'Not provided'}\n"
-            f"🆔 <b>Chat ID:</b> {report['scammer_chat_id']}\n"
-            f"📛 <b>Name:</b> {report['scammer_name']}\n"
-            f"💰 <b>Amount:</b> "
-            f"{report['amount']} {report['currency']}\n\n"
-            f"📝 <b>Description:</b>\n"
-            f"{report['description']}\n\n"
-            f"📂 <b>Proof:</b> {report['proof_link']}\n\n"
-            f"📌 <b>Status:</b> {report['status']}"
+            "📋 <b>REPORT REVIEW</b>\n\n"
+            f"Report ID: <code>{html.escape(str(report_id))}</code>\n"
+            f"Username: @{html.escape(report.get('scammer_username') or 'Not Provided')}\n"
+            f"Display Name: {html.escape(report.get('scammer_name') or 'Unknown')}\n"
+            f"Chat ID: <code>{html.escape(str(report['scammer_chat_id']))}</code>\n"
+            f"Amount: {html.escape(str(report['amount']))} "
+            f"{html.escape(str(report['currency']))}\n\n"
+            f"Description:\n{html.escape(report['description'])}\n\n"
+            f"Proof:\n{html.escape(report['proof_link'])}\n\n"
+            "Status: ⏳ Pending Approval"
         )
 
         await query.message.reply_text(
             text,
-            parse_mode="HTML",
+            parse_mode=ParseMode.HTML,
             reply_markup=keyboards.report_review_keyboard(
-                report["report_id"]
+                report_id
             )
+        )
+
+
+# ==========================================
+# APPROVED REPORTS
+# ==========================================
+
+async def approved_reports(
+    update: Update,
+    context: ContextTypes.DEFAULT_TYPE
+):
+
+    query = update.callback_query
+
+    await query.answer()
+
+    if not is_admin(query.from_user.id):
+        return
+
+    conn = database.get_connection()
+    conn.row_factory = sqlite3.Row
+
+    try:
+
+        rows = conn.execute(
+            """
+            SELECT report_id, scammer_username,
+                   scammer_chat_id, created_at
+            FROM reports
+            WHERE status = 'Approved'
+            ORDER BY id DESC
+            LIMIT 30
+            """
+        ).fetchall()
+
+        reports = [dict(row) for row in rows]
+
+    finally:
+        conn.close()
+
+    if not reports:
+
+        await query.message.reply_text(
+            "No approved reports found."
+        )
+
+        return
+
+    for report in reports:
+
+        await query.message.reply_text(
+            "✅ <b>APPROVED REPORT</b>\n\n"
+            f"Report ID: <code>{html.escape(str(report['report_id']))}</code>\n"
+            f"Username: @{html.escape(report.get('scammer_username') or 'Not Provided')}\n"
+            f"Chat ID: <code>{html.escape(str(report['scammer_chat_id']))}</code>\n"
+            f"Date: {html.escape(str(report['created_at']))}",
+            parse_mode=ParseMode.HTML
+        )
+
+
+# ==========================================
+# REJECTED REPORTS
+# ==========================================
+
+async def rejected_reports(
+    update: Update,
+    context: ContextTypes.DEFAULT_TYPE
+):
+
+    query = update.callback_query
+
+    await query.answer()
+
+    if not is_admin(query.from_user.id):
+        return
+
+    conn = database.get_connection()
+    conn.row_factory = sqlite3.Row
+
+    try:
+
+        rows = conn.execute(
+            """
+            SELECT report_id, scammer_username,
+                   scammer_chat_id, created_at
+            FROM reports
+            WHERE status = 'Rejected'
+            ORDER BY id DESC
+            LIMIT 30
+            """
+        ).fetchall()
+
+        reports = [dict(row) for row in rows]
+
+    finally:
+        conn.close()
+
+    if not reports:
+
+        await query.message.reply_text(
+            "No rejected reports found."
+        )
+
+        return
+
+    for report in reports:
+
+        await query.message.reply_text(
+            "❌ <b>REJECTED REPORT</b>\n\n"
+            f"Report ID: <code>{html.escape(str(report['report_id']))}</code>\n"
+            f"Username: @{html.escape(report.get('scammer_username') or 'Not Provided')}\n"
+            f"Chat ID: <code>{html.escape(str(report['scammer_chat_id']))}</code>\n"
+            f"Date: {html.escape(str(report['created_at']))}",
+            parse_mode=ParseMode.HTML
         )
 
 
@@ -235,12 +351,13 @@ async def approve_report(
 ):
 
     query = update.callback_query
-    admin = query.from_user
 
     await query.answer()
 
     if query.message.chat.type != "private":
         return
+
+    admin = query.from_user
 
     if not is_admin(admin.id):
         return
@@ -249,92 +366,72 @@ async def approve_report(
         "approve_report_", "", 1
     )
 
-    report = fetch_report(report_id)
+    report = get_report(report_id)
 
-    if not report:
-        await query.message.reply_text(
-            "❌ Report not found."
-        )
-        return
+    if not report or report["status"] != "Pending Approval":
 
-    if report["status"] != "Pending Approval":
         await query.message.reply_text(
-            "⚠️ This report has already been reviewed."
+            "⚠️ Report not found or already reviewed."
         )
+
         return
 
     try:
 
-        # Update approved report count and YD score.
-        database.update_yd_score(
-            report["scammer_id"]
-        )
-
+        # Change status before calculating the score.
         conn = database.get_connection()
 
         try:
+
             conn.execute(
                 """
                 UPDATE reports
                 SET status = 'Approved',
                     updated_at = CURRENT_TIMESTAMP
                 WHERE report_id = ?
+                  AND status = 'Pending Approval'
                 """,
                 (report_id,)
             )
+
             conn.commit()
 
-        finally:
-            conn.close()
-
-        # Get updated scammer information.
-        conn = database.get_connection()
-        conn.row_factory = sqlite3.Row
-
-        try:
-            scammer = conn.execute(
+            updated = conn.execute(
                 """
-                SELECT total_approved_reports, yd_score
-                FROM scammers
-                WHERE id = ?
+                SELECT status
+                FROM reports
+                WHERE report_id = ?
                 """,
-                (report["scammer_id"],)
+                (report_id,)
             ).fetchone()
 
+            if not updated or updated[0] != "Approved":
+                raise ValueError("Report approval was not saved.")
+
         finally:
             conn.close()
 
-        report["total_approved_reports"] = (
-            scammer["total_approved_reports"] if scammer else 1
+        # Recalculate score after approval.
+        database.update_yd_score(
+            report["scammer_id"]
         )
 
-        report["yd_score"] = (
-            scammer["yd_score"] if scammer else 0
-        )
+        # Fetch updated report.
+        report = get_report(report_id)
 
-        # Publish exposure post.
-        message_id = await channel_handlers.publish_exposure(
+        # Publish approved report.
+        await channel_handlers.publish_exposure(
             context,
             report
         )
 
-        # Save public message ID.
-        update_report_status(
-            report_id,
-            "Approved",
-            message_id
-        )
-
-        # Save admin activity.
         save_admin_activity(
-            admin.id,
-            admin.username,
+            admin,
             "Report Approved",
             report_id,
-            "Report approved and published."
+            "Report approved and sent for publication."
         )
 
-        # Admin log channel.
         await send_admin_log(
             context,
             report,
@@ -342,21 +439,25 @@ async def approve_report(
             "Approved"
         )
 
-        # Notify reporter.
+        # Notify report submitter.
         try:
+
             await context.bot.send_message(
                 chat_id=report["reporter_id"],
                 text=(
                     "✅ Your report has been approved.\n\n"
-                    f"Report ID: {report_id}\n"
-                    "The report has been published."
+                    f"Report ID: {report_id}"
                 )
             )
+
         except Exception:
-            logger.warning("Could not notify report submitter.")
+
+            logger.warning(
+                "Could not notify report submitter."
+            )
 
         await query.message.reply_text(
-            f"✅ Report {report_id} approved and published."
+            f"✅ Report {report_id} approved."
         )
 
     except Exception:
@@ -364,12 +465,13 @@ async def approve_report(
         logger.exception("Report approval failed.")
 
         await query.message.reply_text(
-            "⚠️ Approval failed. Check bot logs and channel permissions."
+            "⚠️ Approval could not be completed. "
+            "Check bot logs and channel permissions."
         )
 
 
 # ==========================================
-# REJECT REPORT START
+# REJECT REPORT
 # ==========================================
 
 async def reject_report(
@@ -378,12 +480,13 @@ async def reject_report(
 ):
 
     query = update.callback_query
-    admin = query.from_user
 
     await query.answer()
 
     if query.message.chat.type != "private":
         return
+
+    admin = query.from_user
 
     if not is_admin(admin.id):
         return
@@ -392,228 +495,43 @@ async def reject_report(
         "reject_report_", "", 1
     )
 
-    report = fetch_report(report_id)
+    report = get_report(report_id)
 
     if not report or report["status"] != "Pending Approval":
+
         await query.message.reply_text(
-            "⚠️ This report is unavailable or already reviewed."
+            "⚠️ Report not found or already reviewed."
         )
-        return
 
-    context.user_data["reject_report_id"] = report_id
-
-    keyboard = [
-        [
-            InlineKeyboardButton(
-                "⚡ Quick Reject",
-                callback_data="quick_reject"
-            )
-        ],
-        [
-            InlineKeyboardButton(
-                "📝 Add Review Note",
-                callback_data="add_rejection_note"
-            )
-        ]
-    ]
-
-    await query.message.reply_text(
-        f"❌ Reject Report: {report_id}\n\n"
-        "Choose rejection method:",
-        reply_markup=InlineKeyboardMarkup(keyboard)
-    )
-
-
-# ==========================================
-# QUICK REJECT
-# ==========================================
-
-async def quick_reject(
-    update: Update,
-    context: ContextTypes.DEFAULT_TYPE
-):
-
-    query = update.callback_query
-    admin = query.from_user
-
-    await query.answer()
-
-    if query.message.chat.type != "private":
-        return
-
-    if not is_admin(admin.id):
-        return
-
-    report_id = context.user_data.get("reject_report_id")
-
-    if not report_id:
-        return
-
-    await finalize_rejection(
-        update,
-        context,
-        report_id,
-        "No Note"
-    )
-
-
-# ==========================================
-# ADD REJECTION NOTE
-# ==========================================
-
-async def add_rejection_note(
-    update: Update,
-    context: ContextTypes.DEFAULT_TYPE
-):
-
-    query = update.callback_query
-    admin = query.from_user
-
-    await query.answer()
-
-    if query.message.chat.type != "private":
-        return
-
-    if not is_admin(admin.id):
-        return
-
-    context.user_data["awaiting_rejection_note"] = True
-
-    await query.message.reply_text(
-        "📝 Send the rejection reason."
-    )
-
-
-# ==========================================
-# REJECTION NOTE INPUT
-# ==========================================
-
-async def rejection_note_input(
-    update: Update,
-    context: ContextTypes.DEFAULT_TYPE
-):
-
-    if update.effective_chat.type != "private":
-        return
-
-    if not context.user_data.get("awaiting_rejection_note"):
-        return
-
-    admin = update.effective_user
-
-    if not is_admin(admin.id):
-        return
-
-    note = update.message.text.strip()
-
-    if len(note) < 3:
-        await update.message.reply_text(
-            "Please provide a more detailed note."
-        )
-        return
-
-    report_id = context.user_data.get("reject_report_id")
-
-    if not report_id:
-        return
-
-    context.user_data["rejection_note"] = note
-    context.user_data["awaiting_rejection_note"] = False
-
-    keyboard = [
-        [
-            InlineKeyboardButton(
-                "✅ Confirm Rejection",
-                callback_data="confirm_rejection"
-            )
-        ],
-        [
-            InlineKeyboardButton(
-                "❌ Cancel",
-                callback_data="cancel_rejection"
-            )
-        ]
-    ]
-
-    await update.message.reply_text(
-        f"Confirm rejection of {report_id}?\n\n"
-        f"Reason: {note}",
-        reply_markup=InlineKeyboardMarkup(keyboard)
-    )
-
-
-# ==========================================
-# CONFIRM REJECTION
-# ==========================================
-
-async def confirm_rejection(
-    update: Update,
-    context: ContextTypes.DEFAULT_TYPE
-):
-
-    query = update.callback_query
-    admin = query.from_user
-
-    await query.answer()
-
-    if query.message.chat.type != "private":
-        return
-
-    if not is_admin(admin.id):
-        return
-
-    report_id = context.user_data.get("reject_report_id")
-    note = context.user_data.get(
-        "rejection_note",
-        "No Note"
-    )
-
-    if not report_id:
-        return
-
-    await finalize_rejection(
-        update,
-        context,
-        report_id,
-        note
-    )
-
-
-# ==========================================
-# FINALIZE REJECTION
-# ==========================================
-
-async def finalize_rejection(
-    update,
-    context,
-    report_id,
-    note
-):
-
-    query = update.callback_query
-    admin = query.from_user
-
-    report = fetch_report(report_id)
-
-    if not report or report["status"] != "Pending Approval":
-        await query.message.reply_text(
-            "⚠️ Report is no longer pending."
-        )
         return
 
     try:
 
-        update_report_status(
-            report_id,
-            "Rejected"
-        )
+        conn = database.get_connection()
+
+        try:
+
+            conn.execute(
+                """
+                UPDATE reports
+                SET status = 'Rejected',
+                    updated_at = CURRENT_TIMESTAMP
+                WHERE report_id = ?
+                  AND status = 'Pending Approval'
+                """,
+                (report_id,)
+            )
+
+            conn.commit()
+
+        finally:
+            conn.close()
 
         save_admin_activity(
-            admin.id,
-            admin.username,
+            admin,
             "Report Rejected",
             report_id,
-            note
+            "Report rejected. No Note."
         )
 
         await send_admin_log(
@@ -621,24 +539,25 @@ async def finalize_rejection(
             report,
             admin,
             "Rejected",
-            note
+            "No Note"
         )
 
         try:
+
             await context.bot.send_message(
                 chat_id=report["reporter_id"],
                 text=(
-                    "❌ Your report was rejected.\n\n"
+                    "❌ Your report has been rejected.\n\n"
                     f"Report ID: {report_id}\n"
-                    f"Review Note: {note}"
+                    "You may contact the administration for clarification."
                 )
             )
-        except Exception:
-            logger.warning("Could not notify report submitter.")
 
-        context.user_data.pop("reject_report_id", None)
-        context.user_data.pop("rejection_note", None)
-        context.user_data.pop("awaiting_rejection_note", None)
+        except Exception:
+
+            logger.warning(
+                "Could not notify report submitter."
+            )
 
         await query.message.reply_text(
             f"❌ Report {report_id} rejected."
@@ -654,28 +573,6 @@ async def finalize_rejection(
 
 
 # ==========================================
-# CANCEL REJECTION
-# ==========================================
-
-async def cancel_rejection(
-    update: Update,
-    context: ContextTypes.DEFAULT_TYPE
-):
-
-    query = update.callback_query
-
-    await query.answer()
-
-    context.user_data.pop("reject_report_id", None)
-    context.user_data.pop("rejection_note", None)
-    context.user_data.pop("awaiting_rejection_note", None)
-
-    await query.message.reply_text(
-        "Rejection cancelled."
-    )
-
-
-# ==========================================
 # REGISTER MODERATION HANDLERS
 # ==========================================
 
@@ -683,8 +580,29 @@ def register_moderation_handlers(application):
 
     application.add_handler(
         CallbackQueryHandler(
-            pending_reports,
+            report_management,
             pattern="^report_management$"
+        )
+    )
+
+    application.add_handler(
+        CallbackQueryHandler(
+            pending_reports,
+            pattern="^pending_reports$"
+        )
+    )
+
+    application.add_handler(
+        CallbackQueryHandler(
+            approved_reports,
+            pattern="^approved_reports$"
+        )
+    )
+
+    application.add_handler(
+        CallbackQueryHandler(
+            rejected_reports,
+            pattern="^rejected_reports$"
         )
     )
 
@@ -702,38 +620,4 @@ def register_moderation_handlers(application):
         )
     )
 
-    application.add_handler(
-        CallbackQueryHandler(
-            quick_reject,
-            pattern="^quick_reject$"
-        )
-    )
-
-    application.add_handler(
-        CallbackQueryHandler(
-            add_rejection_note,
-            pattern="^add_rejection_note$"
-        )
-    )
-
-    application.add_handler(
-        CallbackQueryHandler(
-            confirm_rejection,
-            pattern="^confirm_rejection$"
-        )
-    )
-
-    application.add_handler(
-        CallbackQueryHandler(
-            cancel_rejection,
-            pattern="^cancel_rejection$"
-        )
-    )
-
-    application.add_handler(
-        MessageHandler(
-            filters.TEXT & ~filters.COMMAND,
-            rejection_note_input
-        ),
-        group=2
-    )
+    logger.info("Moderation handlers registered.")
