@@ -1,13 +1,18 @@
 import logging
 
+from telegram import Update
 from telegram.ext import (
     Application,
-    CommandHandler,
+    ContextTypes,
 )
 
 import config
 import database
+
 from handlers import register_handlers
+from admin_handlers import register_admin_handlers
+from moderation_handlers import register_moderation_handlers
+from appeal_handlers import register_appeal_handlers
 
 
 # ==========================================
@@ -23,47 +28,40 @@ logger = logging.getLogger(__name__)
 
 
 # ==========================================
-# POST INIT
+# DATABASE INITIALIZATION
 # ==========================================
 
 async def post_init(application):
 
-    # Initialize database
     database.init_db()
 
     logger.info("Database initialized successfully.")
-
-    # Bot information
-    bot_info = await application.bot.get_me()
-
-    logger.info(
-        "Bot started: @%s",
-        bot_info.username
-    )
+    logger.info("Expose Mafia Bot started.")
 
 
 # ==========================================
 # ERROR HANDLER
 # ==========================================
 
-async def error_handler(update, context):
+async def error_handler(
+    update: object,
+    context: ContextTypes.DEFAULT_TYPE
+):
 
-    logger.error(
-        "An error occurred:",
+    logger.exception(
+        "Exception while handling an update:",
         exc_info=context.error
     )
 
 
 # ==========================================
-# MAIN
+# MAIN FUNCTION
 # ==========================================
 
 def main():
 
     if not config.BOT_TOKEN or config.BOT_TOKEN == "YOUR_BOT_TOKEN":
-        raise ValueError(
-            "Please add your Telegram BOT_TOKEN in config.py"
-        )
+        raise ValueError("Please set your Telegram BOT_TOKEN in config.py")
 
     application = (
         Application.builder()
@@ -72,22 +70,30 @@ def main():
         .build()
     )
 
-    # Register all bot handlers
+    # User handlers
     register_handlers(application)
 
-    # Register error handler
+    # Admin handlers
+    register_admin_handlers(application)
+
+    # Moderation handlers
+    register_moderation_handlers(application)
+
+    # Appeal handlers
+    register_appeal_handlers(application)
+
+    # Global error handler
     application.add_error_handler(error_handler)
 
-    logger.info("EXPOSE MAFIA bot is starting...")
+    logger.info("Starting Expose Mafia Bot...")
 
-    # Start polling
     application.run_polling(
-        allowed_updates=["message", "callback_query", "my_chat_member"]
+        allowed_updates=Update.ALL_TYPES
     )
 
 
 # ==========================================
-# RUN BOT
+# START BOT
 # ==========================================
 
 if __name__ == "__main__":
