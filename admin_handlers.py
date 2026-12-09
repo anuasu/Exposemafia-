@@ -25,6 +25,7 @@ from telegram.ext import (
     CommandHandler,
     CallbackQueryHandler,
     MessageHandler,
+    ChatMemberHandler,
     filters,
 )
 
@@ -1210,16 +1211,26 @@ async def add_group(update, context):
         await deny(query)
         return
 
-    context.user_data["admin_state"] = "add_group"
+    groups = database.get_all_groups() or []
+    if not groups:
+        message = (
+            "<b>➕ Add Group</b>\n\n"
+            "No groups have been detected yet. Add this bot to a group; "
+            "it will be detected and listed here automatically.\n\n"
+            "Then promote the bot to Administrator from that group's Telegram settings."
+        )
+    else:
+        message = (
+            "<b>➕ Detected Groups</b>\n\n"
+            + "\n".join(
+                f"• {esc(g.get('group_name'))} — <code>{esc(g.get('group_id'))}</code>"
+                for g in groups
+            )
+            + "\n\nTo enable admin features, promote the bot to Administrator "
+              "inside the selected group using Telegram group settings."
+        )
 
-    await show_admin_message(
-        query,
-        "<b>➕ Add Group</b>\n\n"
-        "Send the Telegram Group Chat ID.\n\n"
-        "Example:\n"
-        "<code>-1001234567890</code>",
-        cancel_keyboard()
-    )
+    await show_admin_message(query, message, admin_back_keyboard())
 
 
 async def remove_group(update, context):
@@ -1735,11 +1746,44 @@ async def admin_text_router(update, context):
         return
 
 
+async def track_bot_group(update, context):
+    """Automatically remember groups where the bot is added or removed."""
+    change = update.my_chat_member
+    if not change:
+        return
+    chat = change.chat
+    if chat.type not in ("group", "supergroup"):
+        return
+
+    new_status = change.new_chat_member.status
+    try:
+        if new_status in ("member", "administrator"):
+            link = None
+            if getattr(chat, "username", None):
+                link = f"https://t.me/{chat.username}"
+            database.add_group(
+                group_id=chat.id,
+                group_name=chat.title or "Unnamed Group",
+                group_link=link
+            )
+            logger.info("Tracked bot group: %s (%s), status=%s", chat.title, chat.id, new_status)
+        elif new_status in ("left", "kicked"):
+            database.remove_group(chat.id)
+            logger.info("Bot removed from group: %s (%s)", chat.title, chat.id)
+    except Exception:
+        logger.exception("Could not update tracked group list")
+
+
 # =====================================================
 # REGISTER ADMIN HANDLERS
 # =====================================================
 
 def register_admin_handlers(application):
+
+    # Automatically track groups when the bot is added, promoted, or removed.
+    application.add_handler(
+        ChatMemberHandler(track_bot_group, ChatMemberHandler.MY_CHAT_MEMBER)
+    )
 
     # Admin command
 
