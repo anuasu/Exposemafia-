@@ -1,12 +1,7 @@
 import logging
-import html
-import sqlite3
 
-from telegram import (
-    InlineKeyboardButton,
-    InlineKeyboardMarkup,
-)
-from telegram.constants import ParseMode
+from telegram import InlineKeyboardButton, InlineKeyboardMarkup
+from telegram.error import TelegramError
 
 import config
 import database
@@ -15,75 +10,37 @@ import database
 logger = logging.getLogger(__name__)
 
 
-# ==========================================
-# DATABASE HELPER
-# ==========================================
-
-def save_exposure_message_id(report_id, message_id):
-
-    conn = database.get_connection()
-
-    try:
-        conn.execute(
-            """
-            UPDATE reports
-            SET exposure_message_id = ?,
-                updated_at = CURRENT_TIMESTAMP
-            WHERE report_id = ?
-            """,
-            (message_id, report_id)
-        )
-
-        conn.commit()
-
-    finally:
-        conn.close()
-
-
-# ==========================================
-# EXPOSURE BUTTONS
-# ==========================================
+# -------------------- EXPOSURE KEYBOARD --------------------
 
 def get_exposure_keyboard(report):
-
-    username = report.get("scammer_username")
-    chat_id = report.get("scammer_chat_id")
-    proof_link = report.get("proof_link")
-
     buttons = []
 
-    # View Profile
+    username = report.get("scammer_username")
+
     if username:
-        profile_link = f"https://t.me/{username.lstrip('@')}"
-    else:
-        profile_link = f"tg://user?id={chat_id}"
-
-    buttons.append([
-        InlineKeyboardButton(
-            "👤 View Profile",
-            url=profile_link
-        )
-    ])
-
-    # View Proof
-    if proof_link and proof_link.startswith(("https://", "http://")):
+        username = username.lstrip("@")
         buttons.append([
             InlineKeyboardButton(
-                "📎 View Proof",
+                "👤 View Username",
+                url=f"https://t.me/{username}"
+            )
+        ])
+
+    proof_link = report.get("proof_link")
+
+    if proof_link:
+        buttons.append([
+            InlineKeyboardButton(
+                "📎 View Submitted Proof",
                 url=proof_link
             )
         ])
 
-    # Official MM
     buttons.append([
         InlineKeyboardButton(
-            "🤝 Official MM",
+            "🛡 Official MM",
             url=config.OFFICIAL_MM_LINK
-        )
-    ])
-
-    # Community
-    buttons.append([
+        ),
         InlineKeyboardButton(
             "🌐 Community",
             url=config.COMMUNITY_LINK
@@ -93,168 +50,150 @@ def get_exposure_keyboard(report):
     return InlineKeyboardMarkup(buttons)
 
 
-# ==========================================
-# PUBLISH EXPOSURE
-# ==========================================
+# -------------------- EXPOSURE MESSAGE --------------------
+
+def build_exposure_text(report):
+    report_id = report.get("id", "N/A")
+    username = report.get("scammer_username") or "Not provided"
+    display_name = report.get("scammer_name") or "Not provided"
+    amount = report.get("amount") or "Not provided"
+    currency = report.get("currency") or ""
+    description = report.get("description") or "Not provided"
+
+    if username != "Not provided":
+        username = "@" + username.lstrip("@")
+
+    return (
+        "⚠️ *COMMUNITY REPORT*\n\n"
+        f"🆔 Report ID: `{report_id}`\n"
+        f"👤 Username: {username}\n"
+        f"📛 Display Name: {display_name}\n"
+        f"💰 Reported Amount: {amount} {currency}\n\n"
+        "📝 *Submitted Details:*\n"
+        f"{description}\n\n"
+        "━━━━━━━━━━━━━━━━━━\n"
+        "⚠️ *Important Notice*\n"
+        "This post contains a user-submitted allegation "
+        "reviewed by the moderation team. It is not independent "
+        "proof of wrongdoing. Please verify information carefully "
+        "before making any decision.\n\n"
+        "If you are the person named in this report, use the bot's "
+        "Appeal option to request a review."
+    )
+
+
+# -------------------- PUBLISH EXPOSURE --------------------
 
 async def publish_exposure(context, report):
+    """
+    Publishes an approved report to the exposure live channel.
+    """
 
-    channel_id = config.EXPOSURE_LIVE_CHANNEL_ID
-
-    if not channel_id:
-        raise ValueError(
-            "EXPOSURE_LIVE_CHANNEL_ID is not configured."
-        )
-
-    report_id = report["report_id"]
-
-    username = report.get("scammer_username") or "Not Provided"
-    display_name = report.get("scammer_name") or "Unknown"
-    chat_id = report.get("scammer_chat_id")
-    amount = report.get("amount", "Not Provided")
-    currency = report.get("currency", "")
-    description = report.get("description") or "No description provided."
-
-    text = (
-        "🚨 <b>REPORT OF THIS GUY</b>\n"
-        "━━━━━━━━━━━━━━━━━━\n\n"
-        f"🆔 <b>Report ID:</b> "
-        f"<code>{html.escape(str(report_id))}</code>\n"
-        f"👤 <b>Username:</b> @{html.escape(str(username).lstrip('@'))}\n"
-        f"📛 <b>Name:</b> {html.escape(str(display_name))}\n"
-        f"🆔 <b>Chat ID:</b> <code>{html.escape(str(chat_id))}</code>\n"
-        f"💰 <b>Reported Amount:</b> "
-        f"{html.escape(str(amount))} {html.escape(str(currency))}\n\n"
-        "📝 <b>Report Details:</b>\n"
-        f"{html.escape(str(description))}\n\n"
-        "━━━━━━━━━━━━━━━━━━\n"
-        "⚠️ <i>This post contains a user-submitted allegation. "
-        "Please review the available evidence independently. "
-        "Do not harass or contact anyone based on this post.</i>\n\n"
-        "🛡️ <b>EXPOSE MAFIA</b>"
-    )
-
-    message = await context.bot.send_message(
-        chat_id=channel_id,
-        text=text,
-        parse_mode=ParseMode.HTML,
-        reply_markup=get_exposure_keyboard(report),
-        disable_web_page_preview=True
-    )
-
-    save_exposure_message_id(
-        report_id,
-        message.message_id
-    )
-
-    logger.info(
-        "Exposure published for report %s",
-        report_id
-    )
-
-    return message
-
-
-# ==========================================
-# APPEAL CLEARED BUTTON
-# ==========================================
-
-def get_appeal_cleared_keyboard():
-
-    return InlineKeyboardMarkup([
-        [
-            InlineKeyboardButton(
-                "🤝 Official MM",
-                url=config.OFFICIAL_MM_LINK
-            )
-        ]
-    ])
-
-
-# ==========================================
-# PUBLISH APPEAL CLEARED
-# ==========================================
-
-async def publish_appeal_cleared(context, report):
-
-    channel_id = config.EXPOSURE_LIVE_CHANNEL_ID
-    message_id = report.get("exposure_message_id")
-
-    if not channel_id:
-        raise ValueError(
-            "EXPOSURE_LIVE_CHANNEL_ID is not configured."
-        )
-
-    if not message_id:
-        raise ValueError(
-            "Original exposure message ID not found."
-        )
-
-    text = (
-        "✅ <b>THIS GUY IS NOT A SCAMMER</b>\n"
-        "━━━━━━━━━━━━━━━━━━\n\n"
-        f"🆔 <b>Report ID:</b> "
-        f"<code>{html.escape(str(report['report_id']))}</code>\n\n"
-        "The appeal for this report has been reviewed "
-        "and approved by the administration.\n\n"
-        "The previous report details and proof are no longer displayed.\n\n"
-        "━━━━━━━━━━━━━━━━━━\n"
-        "🛡️ <b>EXPOSE MAFIA</b>"
-    )
+    if not config.EXPOSURE_LIVE_CHANNEL_ID:
+        logger.error("EXPOSURE_LIVE_CHANNEL_ID is not configured.")
+        return False
 
     try:
+        text = build_exposure_text(report)
 
-        message = await context.bot.edit_message_text(
-            chat_id=channel_id,
-            message_id=message_id,
+        message = await context.bot.send_message(
+            chat_id=config.EXPOSURE_LIVE_CHANNEL_ID,
             text=text,
-            parse_mode=ParseMode.HTML,
-            reply_markup=get_appeal_cleared_keyboard(),
+            parse_mode="Markdown",
+            reply_markup=get_exposure_keyboard(report),
             disable_web_page_preview=True
         )
 
-        logger.info(
-            "Exposure post updated after appeal: %s",
-            report["report_id"]
+        database.set_exposure_message_id(
+            report["id"],
+            message.message_id
         )
 
-        return message
+        return True
+
+    except TelegramError:
+        logger.exception(
+            "Failed to publish exposure for report %s",
+            report.get("id")
+        )
+        return False
 
     except Exception:
-
         logger.exception(
-            "Could not update exposure post after appeal."
+            "Unexpected error while publishing report %s",
+            report.get("id")
         )
+        return False
 
-        raise
+
+# -------------------- APPEAL CLEARED MESSAGE --------------------
+
+def build_appeal_cleared_text(report):
+    report_id = report.get("id", "N/A")
+
+    return (
+        "✅ *REPORT CLEARED AFTER APPEAL*\n\n"
+        f"🆔 Report ID: `{report_id}`\n\n"
+        "The appeal for this report has been reviewed and approved "
+        "by the moderation team.\n\n"
+        "The original allegation should no longer be treated as "
+        "an active report.\n\n"
+        "━━━━━━━━━━━━━━━━━━\n"
+        "🛡 This update reflects the outcome of the appeal review."
+    )
 
 
-# ==========================================
-# GET EXPOSURE MESSAGE ID
-# ==========================================
+# -------------------- UPDATE EXPOSURE AFTER APPEAL --------------------
 
-def get_exposure_message_id(report_id):
+async def publish_appeal_cleared(context, report):
+    """
+    Edits the existing exposure post after an appeal is approved.
+    """
 
-    conn = database.get_connection()
+    message_id = report.get("exposure_message_id")
+
+    if not message_id:
+        logger.warning(
+            "No exposure message ID found for report %s",
+            report.get("id")
+        )
+        return False
 
     try:
+        await context.bot.edit_message_text(
+            chat_id=config.EXPOSURE_LIVE_CHANNEL_ID,
+            message_id=message_id,
+            text=build_appeal_cleared_text(report),
+            parse_mode="Markdown",
+            reply_markup=InlineKeyboardMarkup([
+                [
+                    InlineKeyboardButton(
+                        "🛡 Official MM",
+                        url=config.OFFICIAL_MM_LINK
+                    )
+                ],
+                [
+                    InlineKeyboardButton(
+                        "🌐 Community",
+                        url=config.COMMUNITY_LINK
+                    )
+                ]
+            ]),
+            disable_web_page_preview=True
+        )
 
-        row = conn.execute(
-            """
-            SELECT exposure_message_id
-            FROM reports
-            WHERE report_id = ?
-            """,
-            (report_id,)
-        ).fetchone()
+        return True
 
-        if row:
-            return row[0]
+    except TelegramError:
+        logger.exception(
+            "Failed to edit exposure post for report %s",
+            report.get("id")
+        )
+        return False
 
-        return None
-
-    finally:
-        conn.close()
-
-
-logger.info("Channel handlers loaded.")
+    except Exception:
+        logger.exception(
+            "Unexpected error while clearing report %s",
+            report.get("id")
+        )
+        return False
