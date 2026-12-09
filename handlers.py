@@ -3,7 +3,7 @@ import html
 import re
 import sqlite3
 
-from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup
+from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup, InputMediaPhoto
 from telegram.constants import ParseMode
 from telegram.error import TelegramError
 from telegram.ext import (
@@ -116,14 +116,26 @@ def appeal_confirmation_keyboard():
 
 
 async def edit_or_reply(query, text, reply_markup=None):
+    """Edit the existing menu message, including photo messages, when possible."""
     try:
-        await query.edit_message_text(
-            text=text,
-            reply_markup=reply_markup,
-            parse_mode=ParseMode.HTML,
-            disable_web_page_preview=True
-        )
-    except TelegramError:
+        if query.message and query.message.photo:
+            await query.edit_message_caption(
+                caption=text,
+                reply_markup=reply_markup,
+                parse_mode=ParseMode.HTML
+            )
+        else:
+            await query.edit_message_text(
+                text=text,
+                reply_markup=reply_markup,
+                parse_mode=ParseMode.HTML,
+                disable_web_page_preview=True
+            )
+    except TelegramError as exc:
+        # Avoid creating duplicate messages for harmless 'message is not modified'.
+        if "message is not modified" in str(exc).lower():
+            return
+        logger.exception("Could not edit existing menu message; sending fallback")
         await query.message.reply_text(
             text=text,
             reply_markup=reply_markup,
@@ -135,11 +147,19 @@ async def edit_or_reply(query, text, reply_markup=None):
 
 
 async def edit_report_prompt(context, chat_id, text, reply_markup=None):
-    """Edit the same bot message throughout the report wizard."""
+    """Edit the same bot message throughout the report wizard (photo caption too)."""
     message_id = context.user_data.get("report_prompt_message_id")
 
     if message_id:
         try:
+            if context.user_data.get("main_menu_message_is_photo"):
+                return await context.bot.edit_message_caption(
+                    chat_id=chat_id,
+                    message_id=message_id,
+                    caption=text,
+                    reply_markup=reply_markup,
+                    parse_mode=ParseMode.HTML,
+                )
             return await context.bot.edit_message_text(
                 chat_id=chat_id,
                 message_id=message_id,
@@ -149,9 +169,8 @@ async def edit_report_prompt(context, chat_id, text, reply_markup=None):
                 disable_web_page_preview=True,
             )
         except TelegramError as exc:
-            # If the old prompt was deleted or is no longer editable,
-            # create one replacement and remember its ID.
             logger.warning("Could not edit report prompt; sending replacement: %s", exc)
+            context.user_data["main_menu_message_is_photo"] = False
 
     message = await context.bot.send_message(
         chat_id=chat_id,
@@ -208,50 +227,83 @@ async def check_membership(user_id, context):
 # =====================================================
 
 async def show_main_menu(update, context):
-
     user = update.effective_user
-
     text = (
         f"Welcome <b>{escape(user.first_name)}</b>!\n\n"
         "<b>Expose Mafia</b>\n"
         "Select an option below."
     )
+    markup = keyboards.main_menu_keyboard()
 
-    # Welcome banners uploaded from Admin Panel are stored in the database.
-    # Load that saved Telegram file_id here instead of relying only on config.
     try:
         banner = database.get_banner("welcome")
     except Exception:
         logger.exception("Could not load welcome banner from database")
         banner = None
 
-    # Backward-compatible fallback for static config-based installations.
     if not banner:
         banner = getattr(config, "WELCOME_BANNER", "")
 
-    if banner:
+    # If this menu was opened from a button, update that same message.
+    query = update.callback_query
+    if query and query.message:
         try:
-            await context.bot.send_photo(
-                chat_id=user.id,
-                photo=banner,
-                reply_markup=keyboards.main_menu_keyboard()
-            )
+            if query.message.photo:
+                await query.edit_message_caption(
+                    caption=text,
+                    reply_markup=markup,
+                    parse_mode=ParseMode.HTML
+                )
+                context.user_data["main_menu_message_is_photo"] = True
+            elif banner:
+                # Convert the existing text menu into the banner menu in-place.
+                await query.edit_message_media(
+                    media=InputMediaPhoto(
+                        media=banner,
+                        caption=text,
+                        parse_mode=ParseMode.HTML
+                    ),
+                    reply_markup=markup
+                )
+                context.user_data["main_menu_message_is_photo"] = True
+                context.user_data["main_menu_message_id"] = query.message.message_id
+                context.user_data["report_prompt_message_id"] = query.message.message_id
+            else:
+                await query.edit_message_text(
+                    text=text,
+                    reply_markup=markup,
+                    parse_mode=ParseMode.HTML
+                )
+                context.user_data["main_menu_message_is_photo"] = False
             return
         except TelegramError:
-            logger.exception("Welcome banner error")
+            logger.exception("Could not update existing main menu message")
 
-    if update.callback_query:
-        await edit_or_reply(
-            update.callback_query,
-            text,
-            keyboards.main_menu_keyboard()
-        )
-    else:
-        await update.effective_message.reply_text(
-            text,
-            reply_markup=keyboards.main_menu_keyboard(),
-            parse_mode=ParseMode.HTML
-        )
+    if banner:
+        try:
+            sent = await context.bot.send_photo(
+                chat_id=user.id,
+                photo=banner,
+                caption=text,
+                parse_mode=ParseMode.HTML,
+                reply_markup=markup
+            )
+            context.user_data["main_menu_message_is_photo"] = True
+            context.user_data["main_menu_message_id"] = sent.message_id
+            context.user_data["report_prompt_message_id"] = sent.message_id
+            return
+        except TelegramError:
+            logger.exception("Welcome banner send failed; using text menu")
+
+    sent = await context.bot.send_message(
+        chat_id=user.id,
+        text=text,
+        reply_markup=markup,
+        parse_mode=ParseMode.HTML
+    )
+    context.user_data["main_menu_message_is_photo"] = False
+    context.user_data["main_menu_message_id"] = sent.message_id
+    context.user_data["report_prompt_message_id"] = sent.message_id
 
 
 async def start(update, context):
@@ -373,6 +425,7 @@ async def create_report(update, context):
 
     context.user_data["report_data"] = {}
     context.user_data["report_prompt_message_id"] = query.message.message_id
+    context.user_data["main_menu_message_is_photo"] = bool(query.message.photo)
 
     set_state(context, "username")
 
