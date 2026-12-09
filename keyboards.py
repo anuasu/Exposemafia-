@@ -191,7 +191,7 @@ def report_skip_keyboard():
             button(
                 "⏭ SKIP",
                 callback="skip_report_field",
-                style="primary"
+                style="success"
             )
         ],
         [
