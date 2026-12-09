@@ -1,1274 +1,207 @@
 import logging
-import html
-import re
-import sqlite3
+from html import escape
 
-from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup, InputMediaPhoto
-from telegram.constants import ParseMode
+from telegram import InlineKeyboardButton, InlineKeyboardMarkup, InputMediaPhoto
 from telegram.error import TelegramError
-from telegram.ext import (
-    ContextTypes,
-    CommandHandler,
-    CallbackQueryHandler,
-    MessageHandler,
-    filters,
-)
 
 import config
 import database
-import keyboards
 
 
 logger = logging.getLogger(__name__)
 
 
-# =====================================================
-# HELPERS
-# =====================================================
+# -------------------- EXPOSURE KEYBOARD --------------------
 
-def escape(value):
-    return html.escape(str(value if value is not None else "N/A"))
+def get_exposure_keyboard(report):
+    """Build the four-button layout used on the original exposure card."""
+    rows = []
 
+    chat_id = report.get("scammer_chat_id")
+    username = (report.get("scammer_username") or "").strip().lstrip("@")
 
-def get_state(context):
-    return context.user_data.get("state")
+    if chat_id:
+        profile_url = f"tg://openmessage?user_id={chat_id}"
+    elif username:
+        profile_url = f"https://t.me/{username}"
+    else:
+        profile_url = None
 
+    # Row 1: Profile and proof side by side.
+    first_row = []
+    if profile_url:
+        first_row.append(InlineKeyboardButton(
+            "👤 View Profile", url=profile_url, style="primary"
+        ))
 
-def set_state(context, state):
-    context.user_data["state"] = state
+    proof_link = report.get("proof_link")
+    if proof_link:
+        first_row.append(InlineKeyboardButton(
+            "📎 View Proof", url=proof_link, style="success"
+        ))
+    if first_row:
+        rows.append(first_row)
 
-
-def clear_state(context):
-    context.user_data.pop("state", None)
-
-
-def back_keyboard():
-    return InlineKeyboardMarkup([
-        [InlineKeyboardButton("⬅️ Back to Menu", callback_data="back_to_menu")]
+    # Keep Official MM and Community on separate full-width rows.
+    rows.append([
+        InlineKeyboardButton(
+            "🛡️ Official MM", url=config.OFFICIAL_MM_LINK, style="danger"
+        )
     ])
-
-
-def cancel_keyboard():
-    return InlineKeyboardMarkup([
-        [InlineKeyboardButton("❌ Cancel", callback_data="cancel", style="danger")]
+    rows.append([
+        InlineKeyboardButton(
+            "🌐 Community", url=config.COMMUNITY_LINK, style="success"
+        )
     ])
+    return InlineKeyboardMarkup(rows)
 
 
-def skip_keyboard():
-    # Skip is intentionally available only for the optional Telegram username.
-    return InlineKeyboardMarkup([
-        [InlineKeyboardButton("⏭ Skip", callback_data="skip_field", style="success")],
-        [InlineKeyboardButton("❌ Cancel", callback_data="cancel", style="danger")]
-    ])
+# -------------------- EXPOSURE MESSAGE --------------------
+
+def build_exposure_text(report):
+    """Return the original professional exposure-card caption."""
+    username = (report.get("scammer_username") or "").strip().lstrip("@")
+    username_value = f"@{escape(username)}" if username else "N/A"
+    chat_id = report.get("scammer_chat_id") or "N/A"
+
+    # get_report() supplies this count after the report is approved.
+    total_reports = report.get("total_approved_reports")
+    if total_reports is None:
+        total_reports = report.get("yd_score", 0)
+
+    return (
+        "⚠️ <b>THIS ACCOUNT IS EXPOSED</b>\n\n"
+        f"👤 <b>Username:</b> {username_value}\n"
+        f"🆔 <b>Chat ID:</b> {escape(str(chat_id))}\n"
+        f"📊 <b>Total Reports:</b> {escape(str(total_reports))}\n\n"
+        "<blockquote>This account has been reported and exposed by "
+        "<b>Expose Mafia</b>. Please review and verify the available proof "
+        "before dealing with this account.</blockquote>"
+    )
 
 
-def currency_keyboard():
-    return InlineKeyboardMarkup([
-        [
-            InlineKeyboardButton("INR", callback_data="currency_INR", style="primary"),
-            InlineKeyboardButton("USD", callback_data="currency_USD", style="success"),
-        ],
-        [
-            InlineKeyboardButton("USDT", callback_data="currency_USDT", style="primary"),
-            InlineKeyboardButton("EUR", callback_data="currency_EUR", style="success"),
-        ],
-        [
-            InlineKeyboardButton("GBP", callback_data="currency_GBP", style="primary"),
-        ],
-        [
-            InlineKeyboardButton("❌ Cancel", callback_data="cancel", style="danger")
-        ]
-    ])
+# -------------------- PUBLISH EXPOSURE --------------------
 
+async def publish_exposure(context, report):
+    """Publish the concise approved report card with optional banner."""
+    if not config.EXPOSURE_LIVE_CHANNEL_ID:
+        logger.error("EXPOSURE_LIVE_CHANNEL_ID is not configured.")
+        return False
 
-def report_confirmation_keyboard():
-    return InlineKeyboardMarkup([
-        [
-            InlineKeyboardButton(
-                "✅ Submit Report",
-                callback_data="submit_report"
-            )
-        ],
-        [
-            InlineKeyboardButton(
-                "❌ Cancel",
-                callback_data="cancel"
-            )
-        ]
-    ])
-
-
-def appeal_confirmation_keyboard():
-    return InlineKeyboardMarkup([
-        [
-            InlineKeyboardButton(
-                "✅ Submit Appeal",
-                callback_data="submit_appeal"
-            )
-        ],
-        [
-            InlineKeyboardButton(
-                "❌ Cancel",
-                callback_data="cancel"
-            )
-        ]
-    ])
-
-
-async def edit_or_reply(query, text, reply_markup=None):
-    """Edit the existing menu message, including photo messages, when possible."""
     try:
-        if query.message and query.message.photo:
-            await query.edit_message_caption(
+        text = build_exposure_text(report)
+        banner = database.get_banner("exposure") or getattr(config, "EXPOSURE_BANNER", "")
+        if banner:
+            message = await context.bot.send_photo(
+                chat_id=config.EXPOSURE_LIVE_CHANNEL_ID,
+                photo=banner,
                 caption=text,
-                reply_markup=reply_markup,
-                parse_mode=ParseMode.HTML
+                parse_mode="HTML",
+                reply_markup=get_exposure_keyboard(report)
             )
         else:
-            await query.edit_message_text(
+            message = await context.bot.send_message(
+                chat_id=config.EXPOSURE_LIVE_CHANNEL_ID,
                 text=text,
-                reply_markup=reply_markup,
-                parse_mode=ParseMode.HTML,
+                parse_mode="HTML",
+                reply_markup=get_exposure_keyboard(report),
                 disable_web_page_preview=True
             )
-    except TelegramError as exc:
-        # Avoid creating duplicate messages for harmless 'message is not modified'.
-        if "message is not modified" in str(exc).lower():
-            return
-        logger.exception("Could not edit existing menu message; sending fallback")
-        await query.message.reply_text(
-            text=text,
-            reply_markup=reply_markup,
-            parse_mode=ParseMode.HTML,
-            disable_web_page_preview=True
-        )
+
+        database.set_exposure_message_id(report["id"], message.message_id)
+        return True
+    except TelegramError:
+        logger.exception("Failed to publish exposure for report %s", report.get("id"))
+        return False
+    except Exception:
+        logger.exception("Unexpected exposure publication error for report %s", report.get("id"))
+        return False
 
 
+# -------------------- APPEAL CLEARED MESSAGE --------------------
 
+def build_appeal_cleared_text(report):
+    report_id = report.get("id", "N/A")
 
-async def edit_report_prompt(context, chat_id, text, reply_markup=None):
-    """Edit the same bot message throughout the report wizard (photo caption too)."""
-    message_id = context.user_data.get("report_prompt_message_id")
-
-    if message_id:
-        try:
-            if context.user_data.get("main_menu_message_is_photo"):
-                return await context.bot.edit_message_caption(
-                    chat_id=chat_id,
-                    message_id=message_id,
-                    caption=text,
-                    reply_markup=reply_markup,
-                    parse_mode=ParseMode.HTML,
-                )
-            return await context.bot.edit_message_text(
-                chat_id=chat_id,
-                message_id=message_id,
-                text=text,
-                reply_markup=reply_markup,
-                parse_mode=ParseMode.HTML,
-                disable_web_page_preview=True,
-            )
-        except TelegramError as exc:
-            logger.warning("Could not edit report prompt; sending replacement: %s", exc)
-            context.user_data["main_menu_message_is_photo"] = False
-
-    message = await context.bot.send_message(
-        chat_id=chat_id,
-        text=text,
-        reply_markup=reply_markup,
-        parse_mode=ParseMode.HTML,
-        disable_web_page_preview=True,
+    return (
+        "✅ *REPORT CLEARED AFTER APPEAL*\n\n"
+        f"🆔 Report ID: `{report_id}`\n\n"
+        "The appeal for this report has been reviewed and approved "
+        "by the moderation team.\n\n"
+        "The original allegation should no longer be treated as "
+        "an active report.\n\n"
+        "━━━━━━━━━━━━━━━━━━\n"
+        "🛡 This update reflects the outcome of the appeal review."
     )
-    context.user_data["report_prompt_message_id"] = message.message_id
-    return message
 
 
-async def private_only(update):
-    if update.effective_chat.type != "private":
-        await update.effective_message.reply_text(
-            "Please DM me to use this bot."
+# -------------------- UPDATE EXPOSURE AFTER APPEAL --------------------
+
+async def publish_appeal_cleared(context, report):
+    """
+    Edits the existing exposure post after an appeal is approved.
+    """
+
+    message_id = report.get("exposure_message_id")
+
+    if not message_id:
+        logger.warning(
+            "No exposure message ID found for report %s",
+            report.get("id")
         )
         return False
 
-    return True
-
-
-# =====================================================
-# MEMBERSHIP CHECK
-# =====================================================
-
-async def check_membership(user_id, context):
-
-    required_chats = [
-        config.MAIN_CHANNEL_ID,
-        config.EXPOSE_CHANNEL_ID,
-        config.MAIN_GROUP_ID
-    ]
-
-    for chat_id in required_chats:
-        try:
-            member = await context.bot.get_chat_member(
-                chat_id=chat_id,
-                user_id=user_id
-            )
-
-            if member.status in ["left", "kicked"]:
-                return False
-
-        except TelegramError:
-            logger.exception("Membership check failed: %s", chat_id)
-            return False
-
-    return True
-
-
-# =====================================================
-# MAIN MENU
-# =====================================================
-
-async def show_main_menu(update, context):
-    user = update.effective_user
-    text = (
-        f"Welcome <b>{escape(user.first_name)}</b>!\n\n"
-        "<b>Expose Mafia</b>\n"
-        "Select an option below."
-    )
-    markup = keyboards.main_menu_keyboard()
-
     try:
-        banner = database.get_banner("welcome")
-    except Exception:
-        logger.exception("Could not load welcome banner from database")
-        banner = None
+        markup = InlineKeyboardMarkup([
+            [InlineKeyboardButton("🛡 Official MM", url=config.OFFICIAL_MM_LINK)],
+            [InlineKeyboardButton("🌐 Community", url=config.COMMUNITY_LINK)]
+        ])
+        appeal_banner = database.get_banner("appeal") or getattr(config, "APPEAL_CLEARED_BANNER", "")
 
-    if not banner:
-        banner = getattr(config, "WELCOME_BANNER", "")
-
-    # If this menu was opened from a button, update that same message.
-    query = update.callback_query
-    if query and query.message:
-        try:
-            if query.message.photo:
-                await query.edit_message_caption(
-                    caption=text,
-                    reply_markup=markup,
-                    parse_mode=ParseMode.HTML
-                )
-                context.user_data["main_menu_message_is_photo"] = True
-            elif banner:
-                # Convert the existing text menu into the banner menu in-place.
-                await query.edit_message_media(
+        if appeal_banner:
+            # Replace the image as well as the caption when the original exposure post is a photo.
+            try:
+                await context.bot.edit_message_media(
+                    chat_id=config.EXPOSURE_LIVE_CHANNEL_ID,
+                    message_id=message_id,
                     media=InputMediaPhoto(
-                        media=banner,
-                        caption=text,
-                        parse_mode=ParseMode.HTML
+                        media=appeal_banner,
+                        caption=build_appeal_cleared_text(report),
+                        parse_mode="Markdown"
                     ),
                     reply_markup=markup
                 )
-                context.user_data["main_menu_message_is_photo"] = True
-                context.user_data["main_menu_message_id"] = query.message.message_id
-                context.user_data["report_prompt_message_id"] = query.message.message_id
-            else:
-                await query.edit_message_text(
-                    text=text,
+            except TelegramError:
+                # Older exposure posts may be text-only; update their text instead.
+                await context.bot.edit_message_text(
+                    chat_id=config.EXPOSURE_LIVE_CHANNEL_ID,
+                    message_id=message_id,
+                    text=build_appeal_cleared_text(report),
+                    parse_mode="Markdown",
                     reply_markup=markup,
-                    parse_mode=ParseMode.HTML
-                )
-                context.user_data["main_menu_message_is_photo"] = False
-            return
-        except TelegramError:
-            logger.exception("Could not update existing main menu message")
-
-    if banner:
-        try:
-            sent = await context.bot.send_photo(
-                chat_id=user.id,
-                photo=banner,
-                caption=text,
-                parse_mode=ParseMode.HTML,
-                reply_markup=markup
-            )
-            context.user_data["main_menu_message_is_photo"] = True
-            context.user_data["main_menu_message_id"] = sent.message_id
-            context.user_data["report_prompt_message_id"] = sent.message_id
-            return
-        except TelegramError:
-            logger.exception("Welcome banner send failed; using text menu")
-
-    sent = await context.bot.send_message(
-        chat_id=user.id,
-        text=text,
-        reply_markup=markup,
-        parse_mode=ParseMode.HTML
-    )
-    context.user_data["main_menu_message_is_photo"] = False
-    context.user_data["main_menu_message_id"] = sent.message_id
-    context.user_data["report_prompt_message_id"] = sent.message_id
-
-
-async def start(update, context):
-
-    if not await private_only(update):
-        return
-
-    user = update.effective_user
-
-    database.add_user(
-        user_id=user.id,
-        username=user.username,
-        first_name=user.first_name
-    )
-
-    joined = await check_membership(user.id, context)
-
-    if not joined:
-
-        text = (
-            "<b>Welcome to Expose Mafia!</b>\n\n"
-            "Please join all required channels and groups "
-            "to continue."
-        )
-
-        await update.message.reply_text(
-            text,
-            reply_markup=keyboards.force_join_keyboard(),
-            parse_mode=ParseMode.HTML
-        )
-
-        return
-
-    database.set_user_verified(user.id, True)
-
-    await show_main_menu(update, context)
-
-
-async def verify_membership(update, context):
-
-    query = update.callback_query
-
-    joined = await check_membership(
-        query.from_user.id,
-        context
-    )
-
-    if not joined:
-        # Answer the callback only once; answering it earlier silently
-        # consumed the callback and prevented this alert from appearing.
-        await query.answer(
-            "⚠️ You haven't joined all required channels/groups yet. "
-            "Please join them first, then tap CHECK MEMBERSHIP again.",
-            show_alert=True
-        )
-        return
-
-    await query.answer("✅ Membership verified!")
-    database.set_user_verified(query.from_user.id, True)
-
-    await show_main_menu(update, context)
-
-
-# =====================================================
-# NAVIGATION
-# =====================================================
-
-async def back_to_menu(update, context):
-
-    query = update.callback_query
-    await query.answer()
-
-    context.user_data.clear()
-
-    await show_main_menu(update, context)
-
-
-async def cancel(update, context):
-
-    context.user_data.clear()
-
-    if update.callback_query:
-        query = update.callback_query
-        await query.answer()
-
-        await edit_or_reply(
-            query,
-            "Process cancelled.",
-            back_keyboard()
-        )
-
-    elif update.message:
-        await update.message.reply_text(
-            "Process cancelled.",
-            reply_markup=keyboards.main_menu_keyboard()
-        )
-
-
-# =====================================================
-# CREATE REPORT
-# =====================================================
-
-async def create_report(update, context):
-
-    query = update.callback_query
-    await query.answer()
-
-    joined = await check_membership(
-        query.from_user.id,
-        context
-    )
-
-    if not joined:
-        await query.answer(
-            "Please join required channels and groups first.",
-            show_alert=True
-        )
-        return
-
-    context.user_data["report_data"] = {}
-    context.user_data["report_prompt_message_id"] = query.message.message_id
-    context.user_data["main_menu_message_is_photo"] = bool(query.message.photo)
-
-    set_state(context, "username")
-
-    await edit_report_prompt(
-        context, query.message.chat_id,
-        "<b>📝 CREATE REPORT</b>\n\n"
-        "<b>Step 1/8 — Telegram Username</b>\n\n"
-        "Enter the reported person's Telegram username.\n"
-        "Example: @username\n\n"
-        "If unavailable, you can skip this step.",
-        skip_keyboard()
-    )
-
-
-async def process_report(update, context):
-
-    state = get_state(context)
-    text = (update.message.text or "").strip()
-    data = context.user_data.setdefault("report_data", {})
-    chat_id = update.effective_chat.id
-
-    if state == "username":
-        username = text.lstrip("@")
-        if not re.fullmatch(r"[A-Za-z0-9_]{5,32}", username):
-            await edit_report_prompt(
-                context, chat_id,
-                "<b>Step 1/8 — Telegram Username</b>\n\n"
-                "Invalid username. Enter a valid username or use Skip.",
-                skip_keyboard()
-            )
-            return
-
-        data["scammer_username"] = username
-        set_state(context, "chat_id")
-        await edit_report_prompt(
-            context, chat_id,
-            "<b>Step 2/8 — Telegram Chat ID</b>\n\n"
-            "Enter the reported person's numeric Telegram Chat ID. This field is required.",
-            cancel_keyboard()
-        )
-        return
-
-    if state == "chat_id":
-        try:
-            data["scammer_chat_id"] = int(text)
-        except ValueError:
-            await edit_report_prompt(
-                context, chat_id,
-                "<b>Step 2/8 — Telegram Chat ID</b>\n\n"
-                "Invalid Chat ID. Please enter a numeric Chat ID.",
-                cancel_keyboard()
-            )
-            return
-
-        set_state(context, "display_name")
-        await edit_report_prompt(
-            context, chat_id,
-            "<b>Step 3/8 — Display Name</b>\n\nEnter the reported person's display name.",
-            cancel_keyboard()
-        )
-        return
-
-    if state == "display_name":
-        if not text:
-            await edit_report_prompt(context, chat_id, "Display name cannot be empty. Please enter it.", cancel_keyboard())
-            return
-        data["scammer_name"] = text[:100]
-        set_state(context, "amount")
-        await edit_report_prompt(context, chat_id, "<b>Step 4/8 — Disputed Amount</b>\n\nEnter the disputed amount.", cancel_keyboard())
-        return
-
-    if state == "amount":
-        try:
-            amount = float(text.replace(",", ""))
-            if amount <= 0:
-                raise ValueError
-            data["amount"] = amount
-        except ValueError:
-            await edit_report_prompt(context, chat_id, "<b>Step 4/8 — Disputed Amount</b>\n\nPlease enter a valid amount greater than zero.", cancel_keyboard())
-            return
-        set_state(context, "currency")
-        await edit_report_prompt(context, chat_id, "<b>Step 5/8 — Currency</b>\n\nSelect the currency.", currency_keyboard())
-        return
-
-    if state == "description":
-        if len(text) < 10:
-            await edit_report_prompt(context, chat_id, "<b>Step 6/8 — Description</b>\n\nDescription must contain at least 10 characters. Please try again.", cancel_keyboard())
-            return
-        data["description"] = text[:3000]
-        set_state(context, "proof_link")
-        await edit_report_prompt(context, chat_id, "<b>Step 7/8 — Proof Link</b>\n\nSend the Telegram link to the proof. This field is required.", cancel_keyboard())
-        return
-
-    if state == "proof_link":
-        if not re.match(r"^https://t\.me/[A-Za-z0-9_+/=?-]+$", text):
-            await edit_report_prompt(context, chat_id, "<b>Step 7/8 — Proof Link</b>\n\nPlease send a valid Telegram proof link. This field is required.", cancel_keyboard())
-            return
-        data["proof_link"] = text
-        set_state(context, "confirm")
-        await show_report_confirmation(update, context)
-        return
-
-
-# =====================================================
-# SKIP FIELD
-# =====================================================
-
-async def skip_field(update, context):
-
-    query = update.callback_query
-    await query.answer()
-
-    if get_state(context) != "username":
-        await query.answer("Skip is available only for Telegram username.", show_alert=True)
-        return
-
-    data = context.user_data.setdefault("report_data", {})
-    data["scammer_username"] = None
-    set_state(context, "chat_id")
-
-    await edit_report_prompt(
-        context, query.message.chat_id,
-        "<b>Step 2/8 — Telegram Chat ID</b>\n\nEnter the reported person's numeric Telegram Chat ID. This field is required.",
-        cancel_keyboard()
-    )
-
-
-# =====================================================
-# SELECT CURRENCY
-# =====================================================
-
-async def select_currency(update, context):
-
-    query = update.callback_query
-    await query.answer()
-
-    currency = query.data.replace("currency_", "")
-
-    allowed = ["INR", "USD", "USDT", "EUR", "GBP"]
-
-    if currency not in allowed:
-        return
-
-    data = context.user_data.setdefault("report_data", {})
-    data["currency"] = currency
-
-    set_state(context, "description")
-
-    await edit_report_prompt(
-        context, query.message.chat_id,
-        "<b>Step 6/8 — Description</b>\n\nEnter the complete report description. Share factual information and relevant details only.",
-        cancel_keyboard()
-    )
-
-
-# =====================================================
-# REPORT CONFIRMATION
-# =====================================================
-
-async def show_report_confirmation(update, context):
-
-    data = context.user_data.get("report_data", {})
-
-    text = (
-        "<b>Review Your Report</b>\n\n"
-        f"<b>Username:</b> @{escape(data.get('scammer_username'))}\n"
-        f"<b>Chat ID:</b> {escape(data.get('scammer_chat_id'))}\n"
-        f"<b>Display Name:</b> {escape(data.get('scammer_name'))}\n"
-        f"<b>Amount:</b> {escape(data.get('amount'))} "
-        f"{escape(data.get('currency'))}\n"
-        f"<b>Description:</b>\n{escape(data.get('description'))}\n\n"
-        f"<b>Proof:</b> {escape(data.get('proof_link'))}\n\n"
-        "Submit karne ke baad report admin review mein jayegi."
-    )
-
-    await edit_report_prompt(
-        context, update.effective_chat.id, text,
-        report_confirmation_keyboard()
-    )
-
-
-# =====================================================
-# SUBMIT REPORT
-# =====================================================
-
-async def submit_report(update, context):
-
-    query = update.callback_query
-
-    # Answer the callback exactly once, including the expired-session case.
-    if get_state(context) != "confirm":
-        await query.answer(
-            "Report session expired. Start again.",
-            show_alert=True
-        )
-        return
-
-    await query.answer()
-    data = context.user_data.get("report_data", {})
-
-    try:
-        report_id = database.create_report(
-            reporter_id=query.from_user.id,
-            scammer_chat_id=data.get("scammer_chat_id"),
-            scammer_username=data.get("scammer_username"),
-            scammer_name=data.get("scammer_name"),
-            amount=data.get("amount", 0),
-            currency=data.get("currency"),
-            description=data.get("description"),
-            proof_link=data.get("proof_link")
-        )
-
-        report = database.get_report(report_id)
-        if not report:
-            raise RuntimeError(
-                f"Report {report_id} was created but could not be fetched."
-            )
-
-        username = data.get("scammer_username") or "Not provided"
-        log_text = (
-            "🆕 <b>NEW REPORT SUBMITTED</b>\n\n"
-            f"<b>Report ID:</b> <code>{escape(report_id)}</code>\n"
-            f"<b>Reporter:</b> {escape(query.from_user.full_name)}\n"
-            f"<b>Reporter ID:</b> <code>{query.from_user.id}</code>\n\n"
-            f"<b>Reported Username:</b> {escape(username)}\n"
-            f"<b>Reported Chat ID:</b> <code>{escape(data.get('scammer_chat_id'))}</code>\n"
-            f"<b>Display Name:</b> {escape(data.get('scammer_name'))}\n"
-            f"<b>Amount:</b> {escape(data.get('amount'))} {escape(data.get('currency'))}\n\n"
-            f"<b>Description:</b>\n{escape(data.get('description'))}\n\n"
-            f"<b>Proof Link:</b> {escape(data.get('proof_link'))}\n\n"
-            "<b>Status:</b> ⏳ Pending Approval"
-        )
-
-        notification_sent = False
-        delivery_errors = []
-
-        # First try the configured admin log channel.
-        try:
-            await context.bot.send_message(
-                chat_id=config.ADMIN_LOG_CHANNEL_ID,
-                text=log_text,
-                reply_markup=keyboards.admin_report_notification_keyboard(report),
-                parse_mode=ParseMode.HTML,
-                disable_web_page_preview=True
-            )
-            notification_sent = True
-            logger.info(
-                "Report notification %s sent to admin log channel %s",
-                report_id, config.ADMIN_LOG_CHANNEL_ID
-            )
-        except TelegramError as exc:
-            delivery_errors.append(f"Admin log channel: {exc}")
-            logger.exception(
-                "Failed to send report %s to admin log channel %s",
-                report_id, config.ADMIN_LOG_CHANNEL_ID
-            )
-
-        # If the log channel rejects the message (wrong ID / bot lacks access),
-        # send the same actionable notification directly to configured super admins.
-        if not notification_sent:
-            for admin_id in getattr(config, "SUPER_ADMIN_IDS", []):
-                try:
-                    await context.bot.send_message(
-                        chat_id=admin_id,
-                        text=log_text,
-                        reply_markup=keyboards.admin_report_notification_keyboard(report),
-                        parse_mode=ParseMode.HTML,
-                        disable_web_page_preview=True
-                    )
-                    notification_sent = True
-                    logger.info(
-                        "Report notification %s sent directly to super admin %s",
-                        report_id, admin_id
-                    )
-                except TelegramError as exc:
-                    delivery_errors.append(f"Super admin {admin_id}: {exc}")
-                    logger.exception(
-                        "Failed to send report %s notification to super admin %s",
-                        report_id, admin_id
-                    )
-
-        context.user_data.clear()
-
-        if notification_sent:
-            confirmation = (
-                "✅ <b>Report Submitted Successfully!</b>\n\n"
-                f"Report ID: <code>{escape(report_id)}</code>\n"
-                "Status: Pending Approval"
-            )
-        else:
-            # The report is already safely stored. Do not pretend that admin
-            # notification succeeded; logs contain the Telegram delivery error.
-            logger.error(
-                "Report %s saved, but no admin notification destination accepted it. Errors: %s",
-                report_id, " | ".join(delivery_errors)
-            )
-            confirmation = (
-                "⚠️ <b>Report Saved, Notification Delayed</b>\n\n"
-                f"Report ID: <code>{escape(report_id)}</code>\n"
-                "Your report is saved as Pending Approval, but the admin notification "
-                "could not be delivered right now. Please contact the bot support team."
-            )
-
-        await edit_or_reply(query, confirmation, back_keyboard())
-
-    except Exception:
-        logger.exception("Report submission failed")
-        await query.message.reply_text(
-            "Report submit nahi ho payi. Please try again later.",
-            reply_markup=back_keyboard()
-        )
-
-
-# =====================================================
-# APPEAL MENU
-# =====================================================
-
-async def appeal_menu(update, context):
-
-    query = update.callback_query
-    await query.answer()
-
-    reports = database.get_user_reports(query.from_user.id)
-
-    approved = [
-        report for report in reports
-        if report.get("status") == "Approved"
-    ]
-
-    if not approved:
-
-        await edit_or_reply(
-            query,
-            "Aapke paas koi eligible approved report nahi hai.",
-            back_keyboard()
-        )
-
-        return
-
-    rows = []
-
-    for report in approved:
-
-        rows.append([
-            InlineKeyboardButton(
-                f"Appeal {report.get('report_id')}",
-                callback_data=f"appeal_{report.get('report_id')}"
-            )
-        ])
-
-    rows.append([
-        InlineKeyboardButton(
-            "⬅️ Back",
-            callback_data="back_to_menu"
-        )
-    ])
-
-    await edit_or_reply(
-        query,
-        "<b>Select report for appeal:</b>",
-        InlineKeyboardMarkup(rows)
-    )
-
-
-# =====================================================
-# START APPEAL
-# =====================================================
-
-async def start_appeal(update, context):
-
-    query = update.callback_query
-    await query.answer()
-
-    report_id = query.data.replace("appeal_", "", 1)
-
-    report = database.get_report(report_id)
-
-    if not report:
-        await query.answer("Report not found.", show_alert=True)
-        return
-
-    if report.get("reporter_id") != query.from_user.id:
-        await query.answer(
-            "You can only appeal your own report.",
-            show_alert=True
-        )
-        return
-
-    if report.get("status") != "Approved":
-        await query.answer(
-            "Only approved reports can be appealed.",
-            show_alert=True
-        )
-        return
-
-    context.user_data["appeal_data"] = {
-        "report_id": report_id
-    }
-
-    set_state(context, "appeal_description")
-
-    await edit_or_reply(
-        query,
-        f"<b>Appeal for {escape(report_id)}</b>\n\n"
-        "Apni appeal ka reason explain karein.",
-        cancel_keyboard()
-    )
-
-
-# =====================================================
-# APPEAL TEXT PROCESSING
-# =====================================================
-
-async def process_appeal(update, context):
-
-    state = get_state(context)
-    text = (update.message.text or "").strip()
-
-    data = context.user_data.setdefault("appeal_data", {})
-
-    if state == "appeal_description":
-
-        if len(text) < 10:
-            await update.message.reply_text(
-                "Appeal description minimum 10 characters ki honi chahiye."
-            )
-            return
-
-        data["description"] = text[:3000]
-
-        set_state(context, "appeal_link")
-
-        await update.message.reply_text(
-            "Ab apne exposure post ka Telegram link send karein."
-        )
-
-        return
-
-    if state == "appeal_link":
-
-        if not re.match(
-            r"^https://t\.me/[A-Za-z0-9_+/=?-]+$",
-            text
-        ):
-            await update.message.reply_text(
-                "Please valid Telegram post link send karein."
-            )
-            return
-
-        data["exposure_link"] = text
-
-        set_state(context, "appeal_confirm")
-
-        await update.message.reply_text(
-            "<b>Confirm Appeal</b>\n\n"
-            f"<b>Report ID:</b> {escape(data.get('report_id'))}\n"
-            f"<b>Description:</b>\n{escape(data.get('description'))}\n\n"
-            f"<b>Exposure Link:</b> {escape(text)}",
-            reply_markup=appeal_confirmation_keyboard(),
-            parse_mode=ParseMode.HTML
-        )
-
-
-# =====================================================
-# SUBMIT APPEAL
-# =====================================================
-
-async def submit_appeal(update, context):
-
-    query = update.callback_query
-    if get_state(context) != "appeal_confirm":
-        await query.answer("Appeal session expired. Please start again.", show_alert=True)
-        return
-
-    await query.answer()
-    data = context.user_data.get("appeal_data", {})
-
-    try:
-        appeal_id = database.create_appeal(
-            report_id=data["report_id"],
-            user_id=query.from_user.id,
-            description=data["description"],
-            exposure_link=data["exposure_link"]
-        )
-
-        notification_text = (
-            "📩 <b>NEW APPEAL SUBMITTED</b>\n\n"
-            f"<b>Appeal ID:</b> <code>{escape(appeal_id)}</code>\n"
-            f"<b>Report ID:</b> <code>{escape(data['report_id'])}</code>\n"
-            f"<b>User:</b> {escape(query.from_user.full_name)}\n"
-            f"<b>User ID:</b> <code>{query.from_user.id}</code>\n\n"
-            f"<b>Reason:</b>\n{escape(data['description'])}\n\n"
-            f"<b>Exposure Link:</b> {escape(data['exposure_link'])}\n"
-            "<b>Status:</b> ⏳ Pending"
-        )
-
-        destinations = []
-        log_chat = getattr(config, "ADMIN_LOG_CHANNEL_ID", None)
-        if log_chat:
-            destinations.append(log_chat)
-        destinations.extend(getattr(config, "SUPER_ADMIN_IDS", []))
-        try:
-            moderators = database.get_all_moderators() or []
-            for moderator in moderators:
-                moderator_id = moderator.get("user_id") if isinstance(moderator, dict) else moderator[0]
-                if moderator_id:
-                    destinations.append(moderator_id)
-        except Exception:
-            logger.exception("Could not load moderators for appeal notification")
-
-        sent_to = set()
-        delivered = False
-        delivery_errors = []
-        for destination in destinations:
-            if destination in sent_to:
-                continue
-            sent_to.add(destination)
-            try:
-                await context.bot.send_message(
-                    chat_id=destination,
-                    text=notification_text,
-                    reply_markup=keyboards.appeal_review_keyboard(appeal_id),
-                    parse_mode=ParseMode.HTML,
                     disable_web_page_preview=True
                 )
-                delivered = True
-            except TelegramError as exc:
-                delivery_errors.append(f"{destination}: {exc}")
-                logger.exception("Appeal %s notification failed for %s", appeal_id, destination)
-
-        context.user_data.clear()
-        if delivered:
-            confirmation = (
-                "✅ <b>Appeal Submitted Successfully!</b>\n\n"
-                f"Appeal ID: <code>{escape(appeal_id)}</code>\n"
-                "Status: Pending"
-            )
         else:
-            logger.error("Appeal %s saved but no admin notification delivered: %s", appeal_id, delivery_errors)
-            confirmation = (
-                "⚠️ <b>Appeal Saved, Notification Delayed</b>\n\n"
-                f"Appeal ID: <code>{escape(appeal_id)}</code>\n"
-                "Your appeal is saved, but the admin notification could not be delivered. "
-                "Please contact the bot support team."
+            await context.bot.edit_message_caption(
+                chat_id=config.EXPOSURE_LIVE_CHANNEL_ID,
+                message_id=message_id,
+                caption=build_appeal_cleared_text(report),
+                parse_mode="Markdown",
+                reply_markup=markup
             )
 
-        await edit_or_reply(query, confirmation, back_keyboard())
+        return True
+
+    except TelegramError:
+        logger.exception(
+            "Failed to edit exposure post for report %s",
+            report.get("id")
+        )
+        return False
 
     except Exception:
-        logger.exception("Appeal submission failed")
-        await query.message.reply_text(
-            "Appeal submit nahi ho payi. Please try again later.",
-            reply_markup=back_keyboard()
+        logger.exception(
+            "Unexpected error while clearing report %s",
+            report.get("id")
         )
-
-
-# =====================================================
-# SEARCH USER
-# =====================================================
-
-async def search_scammer(update, context):
-
-    query = update.callback_query
-    await query.answer()
-
-    set_state(context, "search_scammer")
-
-    await edit_or_reply(
-        query,
-        "Username ya Telegram Chat ID enter karein.\n\n"
-        "Example: @username",
-        cancel_keyboard()
-    )
-
-
-def search_by_username(username):
-
-    connection = sqlite3.connect(config.DATABASE_FILE)
-    connection.row_factory = sqlite3.Row
-
-    try:
-        cursor = connection.cursor()
-
-        cursor.execute(
-            """
-            SELECT *
-            FROM scammers
-            WHERE LOWER(username) = LOWER(?)
-            LIMIT 1
-            """,
-            (username,)
-        )
-
-        result = cursor.fetchone()
-
-        return dict(result) if result else None
-
-    finally:
-        connection.close()
-
-
-async def process_search(update, context):
-
-    value = (update.message.text or "").strip()
-
-    clear_state(context)
-
-    scammer = None
-
-    try:
-
-        if value.lstrip("-").isdigit():
-
-            scammer = database.get_scammer_by_chat_id(
-                int(value)
-            )
-
-        else:
-
-            username = value.lstrip("@")
-
-            if re.fullmatch(r"[A-Za-z0-9_]{5,32}", username):
-                scammer = search_by_username(username)
-
-    except Exception:
-        logger.exception("Search failed")
-
-    if not scammer:
-
-        await update.message.reply_text(
-            "No matching record found.",
-            reply_markup=keyboards.main_menu_keyboard()
-        )
-
-        return
-
-    reports = database.get_scammer_reports(
-        scammer["id"]
-    )
-
-    result_text = (
-        "<b>Report Search Result</b>\n\n"
-        f"<b>Username:</b> @{escape(scammer.get('username'))}\n"
-        f"<b>Display Name:</b> {escape(scammer.get('display_name'))}\n"
-        f"<b>Approved Reports:</b> "
-        f"{escape(scammer.get('total_approved_reports', 0))}\n"
-        f"<b>YD Score:</b> {escape(scammer.get('yd_score', 0))}\n"
-        f"<b>Total Records:</b> {len(reports)}\n\n"
-        "<i>These are user-submitted reports and should not be treated "
-        "as independent proof of wrongdoing.</i>"
-    )
-
-    await update.message.reply_text(
-        result_text,
-        reply_markup=back_keyboard(),
-        parse_mode=ParseMode.HTML
-    )
-
-
-# =====================================================
-# PUBLIC STATISTICS
-# =====================================================
-
-async def public_statistics(update, context):
-
-    query = update.callback_query
-    await query.answer()
-
-    stats = database.get_public_stats() or {}
-
-    text = (
-        "<b>📊 Expose Mafia Statistics</b>\n\n"
-        f"👥 Total Users: <b>{stats.get('total_users', 0)}</b>\n"
-        f"📄 Total Reports: <b>{stats.get('total_reports', 0)}</b>\n"
-        f"⏳ Pending: <b>{stats.get('pending_reports', 0)}</b>\n"
-        f"✅ Approved: <b>{stats.get('approved_reports', 0)}</b>\n"
-        f"❌ Rejected: <b>{stats.get('rejected_reports', 0)}</b>\n"
-        f"🛡 Appeal Cleared: "
-        f"<b>{stats.get('appeal_cleared_reports', 0)}</b>"
-    )
-
-    await edit_or_reply(
-        query,
-        text,
-        back_keyboard()
-    )
-
-
-# =====================================================
-# ADD GROUP
-# =====================================================
-
-async def add_to_group(update, context):
-
-    query = update.callback_query
-    await query.answer()
-
-    await edit_or_reply(
-        query,
-        "Join our official community:",
-        keyboards.add_to_group_keyboard()
-    )
-
-
-# =====================================================
-# TEXT MESSAGE ROUTER
-# =====================================================
-
-async def process_text_message(update, context):
-
-    state = get_state(context)
-
-    if state in [
-        "username",
-        "chat_id",
-        "display_name",
-        "amount",
-        "description",
-        "proof_link"
-    ]:
-        await process_report(update, context)
-        return
-
-    if state in [
-        "appeal_description",
-        "appeal_link"
-    ]:
-        await process_appeal(update, context)
-        return
-
-    if state == "search_scammer":
-        await process_search(update, context)
-        return
-
-
-# =====================================================
-# REGISTER HANDLERS
-# =====================================================
-
-def register_handlers(application):
-
-    application.add_handler(
-        CommandHandler("start", start)
-    )
-
-    application.add_handler(
-        CommandHandler("cancel", cancel)
-    )
-
-    application.add_handler(
-        CallbackQueryHandler(
-            verify_membership,
-            pattern=r"^check_join$"
-        )
-    )
-
-    application.add_handler(
-        CallbackQueryHandler(
-            create_report,
-            pattern=r"^create_report$"
-        )
-    )
-
-    application.add_handler(
-        CallbackQueryHandler(
-            skip_field,
-            pattern=r"^skip_field$"
-        )
-    )
-
-    application.add_handler(
-        CallbackQueryHandler(
-            select_currency,
-            pattern=r"^currency_(INR|USD|USDT|EUR|GBP)$"
-        )
-    )
-
-    application.add_handler(
-        CallbackQueryHandler(
-            submit_report,
-            pattern=r"^submit_report$"
-        )
-    )
-
-    application.add_handler(
-        CallbackQueryHandler(
-            appeal_menu,
-            pattern=r"^appeal_menu$"
-        )
-    )
-
-    application.add_handler(
-        CallbackQueryHandler(
-            start_appeal,
-            pattern=r"^appeal_[A-Za-z0-9-]+$"
-        )
-    )
-
-    application.add_handler(
-        CallbackQueryHandler(
-            submit_appeal,
-            pattern=r"^submit_appeal$"
-        )
-    )
-
-    application.add_handler(
-        CallbackQueryHandler(
-            search_scammer,
-            pattern=r"^search_scammer$"
-        )
-    )
-
-    application.add_handler(
-        CallbackQueryHandler(
-            public_statistics,
-            pattern=r"^public_statistics$"
-        )
-    )
-
-    application.add_handler(
-        CallbackQueryHandler(
-            add_to_group,
-            pattern=r"^add_to_group$"
-        )
-    )
-
-    application.add_handler(
-        CallbackQueryHandler(
-            back_to_menu,
-            pattern=r"^back_to_menu$"
-        )
-    )
-
-    application.add_handler(
-        CallbackQueryHandler(
-            cancel,
-            pattern=r"^cancel$"
-        )
-    )
-
-    application.add_handler(
-        MessageHandler(
-            filters.TEXT & ~filters.COMMAND,
-            process_text_message
-        )
-    )
+        return False
