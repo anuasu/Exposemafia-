@@ -1,6 +1,6 @@
-# =====================================================
+# ==========================================
 # EXPOSE MAFIA - DATABASE
-# =====================================================
+# ==========================================
 
 import os
 import sqlite3
@@ -25,9 +25,9 @@ DATABASE_FILE = getattr(
 )
 
 
-# =====================================================
-# CONNECTION & HELPERS
-# =====================================================
+# ==========================================
+# CONNECTION
+# ==========================================
 
 def get_connection():
 
@@ -56,19 +56,14 @@ def current_time():
     )
 
 
-def row_to_dict(row):
-
-    return dict(row) if row else None
-
-
 def ensure_column(conn, table, column, definition):
 
-    columns = {
+    columns = [
         row["name"]
         for row in conn.execute(
             f"PRAGMA table_info({table})"
         ).fetchall()
-    }
+    ]
 
     if column not in columns:
         conn.execute(
@@ -77,9 +72,14 @@ def ensure_column(conn, table, column, definition):
         )
 
 
-# =====================================================
+def row_to_dict(row):
+
+    return dict(row) if row else None
+
+
+# ==========================================
 # DATABASE INITIALIZATION
-# =====================================================
+# ==========================================
 
 def init_db():
 
@@ -90,15 +90,18 @@ def init_db():
         conn.executescript("""
 
         CREATE TABLE IF NOT EXISTS users (
+
             user_id INTEGER PRIMARY KEY,
             username TEXT,
             first_name TEXT,
             joined_at TEXT,
             is_verified INTEGER DEFAULT 0
+
         );
 
 
         CREATE TABLE IF NOT EXISTS scammers (
+
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             chat_id INTEGER UNIQUE,
             username TEXT,
@@ -108,10 +111,12 @@ def init_db():
             is_cleared INTEGER DEFAULT 0,
             created_at TEXT,
             updated_at TEXT
+
         );
 
 
         CREATE TABLE IF NOT EXISTS reports (
+
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             report_id TEXT UNIQUE,
             reporter_id INTEGER,
@@ -125,8 +130,6 @@ def init_db():
             proof_link TEXT,
             status TEXT DEFAULT 'Pending Approval',
             exposure_message_id INTEGER,
-            admin_notified INTEGER DEFAULT 0,
-            notification_error TEXT,
             created_at TEXT,
             updated_at TEXT,
 
@@ -135,10 +138,12 @@ def init_db():
 
             FOREIGN KEY(scammer_id)
                 REFERENCES scammers(id)
+
         );
 
 
         CREATE TABLE IF NOT EXISTS appeals (
+
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             appeal_id TEXT UNIQUE,
             report_id TEXT,
@@ -148,8 +153,6 @@ def init_db():
             status TEXT DEFAULT 'Pending',
             review_note TEXT,
             reviewed_by INTEGER,
-            admin_notified INTEGER DEFAULT 0,
-            notification_error TEXT,
             created_at TEXT,
             updated_at TEXT,
 
@@ -158,19 +161,23 @@ def init_db():
 
             FOREIGN KEY(user_id)
                 REFERENCES users(user_id)
+
         );
 
 
         CREATE TABLE IF NOT EXISTS moderators (
+
             user_id INTEGER PRIMARY KEY,
             username TEXT,
             first_name TEXT,
             added_by INTEGER,
             added_at TEXT
+
         );
 
 
         CREATE TABLE IF NOT EXISTS admin_activity (
+
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             admin_id INTEGER,
             admin_username TEXT,
@@ -178,19 +185,23 @@ def init_db():
             target_id TEXT,
             details TEXT,
             created_at TEXT
+
         );
 
 
         CREATE TABLE IF NOT EXISTS groups_data (
+
             group_id INTEGER PRIMARY KEY,
             group_name TEXT,
             group_link TEXT,
             added_at TEXT,
             is_active INTEGER DEFAULT 1
+
         );
 
 
         CREATE TABLE IF NOT EXISTS broadcasts (
+
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             admin_id INTEGER,
             message TEXT,
@@ -202,24 +213,55 @@ def init_db():
             remaining INTEGER DEFAULT 0,
             created_at TEXT,
             updated_at TEXT
+
         );
 
 
         CREATE TABLE IF NOT EXISTS backup_history (
+
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             file_name TEXT,
             backup_type TEXT,
             created_at TEXT,
             created_by INTEGER
+
         );
 
 
         CREATE TABLE IF NOT EXISTS bot_settings (
+
             setting_key TEXT PRIMARY KEY,
             setting_value TEXT,
             updated_at TEXT
+
         );
 
+
+        """)
+
+        # Existing database migrations.
+        ensure_column(
+            conn,
+            "reports",
+            "exposure_message_id",
+            "INTEGER"
+        )
+
+        ensure_column(
+            conn,
+            "appeals",
+            "review_note",
+            "TEXT"
+        )
+
+        ensure_column(
+            conn,
+            "appeals",
+            "reviewed_by",
+            "INTEGER"
+        )
+
+        conn.executescript("""
 
         CREATE INDEX IF NOT EXISTS idx_reports_status
         ON reports(status);
@@ -238,43 +280,6 @@ def init_db():
 
         """)
 
-        # Additive migrations for existing databases.
-
-        ensure_column(
-            conn, "reports",
-            "exposure_message_id", "INTEGER"
-        )
-
-        ensure_column(
-            conn, "reports",
-            "admin_notified", "INTEGER DEFAULT 0"
-        )
-
-        ensure_column(
-            conn, "reports",
-            "notification_error", "TEXT"
-        )
-
-        ensure_column(
-            conn, "appeals",
-            "review_note", "TEXT"
-        )
-
-        ensure_column(
-            conn, "appeals",
-            "reviewed_by", "INTEGER"
-        )
-
-        ensure_column(
-            conn, "appeals",
-            "admin_notified", "INTEGER DEFAULT 0"
-        )
-
-        ensure_column(
-            conn, "appeals",
-            "notification_error", "TEXT"
-        )
-
         conn.commit()
 
         logger.info("Database initialized successfully.")
@@ -283,9 +288,9 @@ def init_db():
         conn.close()
 
 
-# =====================================================
+# ==========================================
 # USERS
-# =====================================================
+# ==========================================
 
 def add_user(user_id, username=None, first_name=None):
 
@@ -296,7 +301,10 @@ def add_user(user_id, username=None, first_name=None):
         conn.execute(
             """
             INSERT INTO users (
-                user_id, username, first_name, joined_at
+                user_id,
+                username,
+                first_name,
+                joined_at
             )
             VALUES (?, ?, ?, ?)
 
@@ -346,7 +354,10 @@ def get_all_users():
             "SELECT user_id FROM users ORDER BY user_id"
         ).fetchall()
 
-        return [row["user_id"] for row in rows]
+        return [
+            row["user_id"]
+            for row in rows
+        ]
 
     finally:
         conn.close()
@@ -364,7 +375,10 @@ def set_user_verified(user_id, verified=True):
             SET is_verified = ?
             WHERE user_id = ?
             """,
-            (1 if verified else 0, user_id)
+            (
+                1 if verified else 0,
+                user_id
+            )
         )
 
         conn.commit()
@@ -373,9 +387,9 @@ def set_user_verified(user_id, verified=True):
         conn.close()
 
 
-# =====================================================
+# ==========================================
 # SCAMMERS
-# =====================================================
+# ==========================================
 
 def get_or_create_scammer(
     chat_id,
@@ -387,25 +401,71 @@ def get_or_create_scammer(
 
     try:
 
+        conn.execute("BEGIN IMMEDIATE")
+
+        row = None
+
         if chat_id is not None:
+
+            row = conn.execute(
+                """
+                SELECT *
+                FROM scammers
+                WHERE chat_id = ?
+                """,
+                (chat_id,)
+            ).fetchone()
+
+        if row is None and username:
+
+            normalized = username.lstrip("@").lower()
+
+            row = conn.execute(
+                """
+                SELECT *
+                FROM scammers
+                WHERE LOWER(REPLACE(username, '@', '')) = ?
+                ORDER BY id ASC
+                LIMIT 1
+                """,
+                (normalized,)
+            ).fetchone()
+
+        if row:
 
             conn.execute(
                 """
+                UPDATE scammers
+                SET
+                    chat_id = COALESCE(chat_id, ?),
+                    username = COALESCE(?, username),
+                    display_name = COALESCE(?, display_name),
+                    updated_at = ?
+                WHERE id = ?
+                """,
+                (
+                    chat_id,
+                    username,
+                    display_name,
+                    current_time(),
+                    row["id"]
+                )
+            )
+
+            scammer_id = row["id"]
+
+        else:
+
+            cursor = conn.execute(
+                """
                 INSERT INTO scammers (
-                    chat_id, username, display_name,
-                    created_at, updated_at
+                    chat_id,
+                    username,
+                    display_name,
+                    created_at,
+                    updated_at
                 )
                 VALUES (?, ?, ?, ?, ?)
-
-                ON CONFLICT(chat_id)
-                DO UPDATE SET
-                    username = COALESCE(
-                        excluded.username, scammers.username
-                    ),
-                    display_name = COALESCE(
-                        excluded.display_name, scammers.display_name
-                    ),
-                    updated_at = excluded.updated_at
                 """,
                 (
                     chat_id,
@@ -416,72 +476,25 @@ def get_or_create_scammer(
                 )
             )
 
-            row = conn.execute(
-                "SELECT * FROM scammers WHERE chat_id = ?",
-                (chat_id,)
-            ).fetchone()
+            scammer_id = cursor.lastrowid
 
-        else:
-
-            row = None
-
-            if username:
-                row = conn.execute(
-                    """
-                    SELECT *
-                    FROM scammers
-                    WHERE LOWER(username) = LOWER(?)
-                    LIMIT 1
-                    """,
-                    (username,)
-                ).fetchone()
-
-            if row:
-                conn.execute(
-                    """
-                    UPDATE scammers
-                    SET display_name = COALESCE(?, display_name),
-                        updated_at = ?
-                    WHERE id = ?
-                    """,
-                    (
-                        display_name,
-                        current_time(),
-                        row["id"]
-                    )
-                )
-
-                row = conn.execute(
-                    "SELECT * FROM scammers WHERE id = ?",
-                    (row["id"],)
-                ).fetchone()
-
-            else:
-
-                cursor = conn.execute(
-                    """
-                    INSERT INTO scammers (
-                        chat_id, username, display_name,
-                        created_at, updated_at
-                    )
-                    VALUES (NULL, ?, ?, ?, ?)
-                    """,
-                    (
-                        username,
-                        display_name,
-                        current_time(),
-                        current_time()
-                    )
-                )
-
-                row = conn.execute(
-                    "SELECT * FROM scammers WHERE id = ?",
-                    (cursor.lastrowid,)
-                ).fetchone()
+        result = conn.execute(
+            """
+            SELECT *
+            FROM scammers
+            WHERE id = ?
+            """,
+            (scammer_id,)
+        ).fetchone()
 
         conn.commit()
 
-        return row_to_dict(row)
+        return row_to_dict(result)
+
+    except Exception:
+
+        conn.rollback()
+        raise
 
     finally:
         conn.close()
@@ -494,7 +507,11 @@ def get_scammer(chat_id):
     try:
 
         row = conn.execute(
-            "SELECT * FROM scammers WHERE chat_id = ?",
+            """
+            SELECT *
+            FROM scammers
+            WHERE chat_id = ?
+            """,
             (chat_id,)
         ).fetchone()
 
@@ -507,28 +524,6 @@ def get_scammer(chat_id):
 def get_scammer_by_chat_id(chat_id):
 
     return get_scammer(chat_id)
-
-
-def get_scammer_by_username(username):
-
-    conn = get_connection()
-
-    try:
-
-        row = conn.execute(
-            """
-            SELECT *
-            FROM scammers
-            WHERE LOWER(username) = LOWER(?)
-            LIMIT 1
-            """,
-            (username.lstrip("@"),)
-        ).fetchone()
-
-        return row_to_dict(row)
-
-    finally:
-        conn.close()
 
 
 def update_yd_score(scammer_id):
@@ -550,7 +545,8 @@ def update_yd_score(scammer_id):
         conn.execute(
             """
             UPDATE scammers
-            SET total_approved_reports = ?,
+            SET
+                total_approved_reports = ?,
                 yd_score = ?,
                 updated_at = ?
             WHERE id = ?
@@ -571,9 +567,9 @@ def update_yd_score(scammer_id):
         conn.close()
 
 
-# =====================================================
+# ==========================================
 # REPORT ID
-# =====================================================
+# ==========================================
 
 def generate_report_id(conn=None):
 
@@ -591,9 +587,11 @@ def generate_report_id(conn=None):
             """
         ).fetchone()
 
+        number = row["next_id"]
+
         return (
             f"{getattr(config, 'REPORT_PREFIX', 'EM')}-"
-            f"{row['next_id']:05d}"
+            f"{number:05d}"
         )
 
     finally:
@@ -602,9 +600,9 @@ def generate_report_id(conn=None):
             conn.close()
 
 
-# =====================================================
-# CREATE REPORT
-# =====================================================
+# ==========================================
+# REPORT CREATION
+# ==========================================
 
 def create_report(
     reporter_id,
@@ -623,35 +621,49 @@ def create_report(
 
         conn.execute("BEGIN IMMEDIATE")
 
-        # User must exist before report creation.
-        user = conn.execute(
-            "SELECT user_id FROM users WHERE user_id = ?",
-            (reporter_id,)
-        ).fetchone()
+        scammer = None
 
-        if not user:
-            raise ValueError("Reporter is not registered.")
-
-        # Find or create the correct scammer record.
+        # Find by Telegram Chat ID.
         if scammer_chat_id is not None:
 
-            conn.execute(
+            scammer = conn.execute(
+                """
+                SELECT id
+                FROM scammers
+                WHERE chat_id = ?
+                """,
+                (scammer_chat_id,)
+            ).fetchone()
+
+        # If Chat ID is unavailable, find by username.
+        if scammer is None and scammer_username:
+
+            normalized = scammer_username.lstrip("@").lower()
+
+            scammer = conn.execute(
+                """
+                SELECT id
+                FROM scammers
+                WHERE LOWER(REPLACE(username, '@', '')) = ?
+                ORDER BY id ASC
+                LIMIT 1
+                """,
+                (normalized,)
+            ).fetchone()
+
+        # Create a new scammer if no match exists.
+        if scammer is None:
+
+            cursor = conn.execute(
                 """
                 INSERT INTO scammers (
-                    chat_id, username, display_name,
-                    created_at, updated_at
+                    chat_id,
+                    username,
+                    display_name,
+                    created_at,
+                    updated_at
                 )
                 VALUES (?, ?, ?, ?, ?)
-
-                ON CONFLICT(chat_id)
-                DO UPDATE SET
-                    username = COALESCE(
-                        excluded.username, scammers.username
-                    ),
-                    display_name = COALESCE(
-                        excluded.display_name, scammers.display_name
-                    ),
-                    updated_at = excluded.updated_at
                 """,
                 (
                     scammer_chat_id,
@@ -662,62 +674,30 @@ def create_report(
                 )
             )
 
-            scammer = conn.execute(
-                "SELECT id FROM scammers WHERE chat_id = ?",
-                (scammer_chat_id,)
-            ).fetchone()
+            scammer_id = cursor.lastrowid
 
         else:
 
-            scammer = None
+            scammer_id = scammer["id"]
 
-            if scammer_username:
-
-                scammer = conn.execute(
-                    """
-                    SELECT id
-                    FROM scammers
-                    WHERE LOWER(username) = LOWER(?)
-                    LIMIT 1
-                    """,
-                    (scammer_username,)
-                ).fetchone()
-
-            if scammer:
-
-                conn.execute(
-                    """
-                    UPDATE scammers
-                    SET display_name = COALESCE(?, display_name),
-                        updated_at = ?
-                    WHERE id = ?
-                    """,
-                    (
-                        scammer_name,
-                        current_time(),
-                        scammer["id"]
-                    )
+            conn.execute(
+                """
+                UPDATE scammers
+                SET
+                    chat_id = COALESCE(chat_id, ?),
+                    username = COALESCE(?, username),
+                    display_name = COALESCE(?, display_name),
+                    updated_at = ?
+                WHERE id = ?
+                """,
+                (
+                    scammer_chat_id,
+                    scammer_username,
+                    scammer_name,
+                    current_time(),
+                    scammer_id
                 )
-
-            else:
-
-                cursor = conn.execute(
-                    """
-                    INSERT INTO scammers (
-                        chat_id, username, display_name,
-                        created_at, updated_at
-                    )
-                    VALUES (NULL, ?, ?, ?, ?)
-                    """,
-                    (
-                        scammer_username,
-                        scammer_name,
-                        current_time(),
-                        current_time()
-                    )
-                )
-
-                scammer = {"id": cursor.lastrowid}
+            )
 
         report_id = generate_report_id(conn)
 
@@ -735,17 +715,15 @@ def create_report(
                 description,
                 proof_link,
                 status,
-                admin_notified,
                 created_at,
                 updated_at
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
-                    'Pending Approval', 0, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 report_id,
                 reporter_id,
-                scammer["id"],
+                scammer_id,
                 scammer_username,
                 scammer_chat_id,
                 scammer_name,
@@ -753,6 +731,7 @@ def create_report(
                 currency,
                 description,
                 proof_link,
+                "Pending Approval",
                 current_time(),
                 current_time()
             )
@@ -763,6 +742,7 @@ def create_report(
         return report_id
 
     except Exception:
+
         conn.rollback()
         raise
 
@@ -770,9 +750,9 @@ def create_report(
         conn.close()
 
 
-# =====================================================
+# ==========================================
 # REPORT FETCH
-# =====================================================
+# ==========================================
 
 def get_report(report_id):
 
@@ -788,8 +768,10 @@ def get_report(report_id):
                 scammers.total_approved_reports,
                 scammers.is_cleared
             FROM reports
+
             LEFT JOIN scammers
                 ON reports.scammer_id = scammers.id
+
             WHERE reports.report_id = ?
             """,
             (report_id,)
@@ -867,66 +849,9 @@ def get_reports_by_status(status):
         conn.close()
 
 
-# =====================================================
-# REPORT NOTIFICATION STATUS
-# =====================================================
-
-def set_report_notification_status(
-    report_id,
-    notified,
-    error=None
-):
-
-    conn = get_connection()
-
-    try:
-
-        conn.execute(
-            """
-            UPDATE reports
-            SET admin_notified = ?,
-                notification_error = ?,
-                updated_at = ?
-            WHERE report_id = ?
-            """,
-            (
-                1 if notified else 0,
-                error,
-                current_time(),
-                report_id
-            )
-        )
-
-        conn.commit()
-
-    finally:
-        conn.close()
-
-
-def get_unnotified_reports():
-
-    conn = get_connection()
-
-    try:
-
-        rows = conn.execute(
-            """
-            SELECT *
-            FROM reports
-            WHERE admin_notified = 0
-            ORDER BY id ASC
-            """
-        ).fetchall()
-
-        return [dict(row) for row in rows]
-
-    finally:
-        conn.close()
-
-
-# =====================================================
+# ==========================================
 # REPORT STATUS
-# =====================================================
+# ==========================================
 
 def update_report_status(report_id, status):
 
@@ -948,7 +873,7 @@ def update_report_status(report_id, status):
 
         report = conn.execute(
             """
-            SELECT scammer_id, status
+            SELECT id, scammer_id, status
             FROM reports
             WHERE report_id = ?
             """,
@@ -966,7 +891,8 @@ def update_report_status(report_id, status):
         conn.execute(
             """
             UPDATE reports
-            SET status = ?,
+            SET
+                status = ?,
                 updated_at = ?
             WHERE report_id = ?
               AND status = 'Pending Approval'
@@ -983,7 +909,8 @@ def update_report_status(report_id, status):
             conn.execute(
                 """
                 UPDATE scammers
-                SET is_cleared = 1,
+                SET
+                    is_cleared = 1,
                     updated_at = ?
                 WHERE id = ?
                 """,
@@ -1001,6 +928,7 @@ def update_report_status(report_id, status):
         return True
 
     except Exception:
+
         conn.rollback()
         raise
 
@@ -1008,9 +936,9 @@ def update_report_status(report_id, status):
         conn.close()
 
 
-# =====================================================
+# ==========================================
 # EXPOSURE MESSAGE
-# =====================================================
+# ==========================================
 
 def set_exposure_message_id(report_id, message_id):
 
@@ -1021,7 +949,8 @@ def set_exposure_message_id(report_id, message_id):
         conn.execute(
             """
             UPDATE reports
-            SET exposure_message_id = ?,
+            SET
+                exposure_message_id = ?,
                 updated_at = ?
             WHERE report_id = ?
             """,
@@ -1059,9 +988,9 @@ def get_exposure_message_id(report_id):
         conn.close()
 
 
-# =====================================================
+# ==========================================
 # APPEAL ID
-# =====================================================
+# ==========================================
 
 def generate_appeal_id(conn=None):
 
@@ -1087,9 +1016,9 @@ def generate_appeal_id(conn=None):
             conn.close()
 
 
-# =====================================================
+# ==========================================
 # CREATE APPEAL
-# =====================================================
+# ==========================================
 
 def create_appeal(
     report_id,
@@ -1112,7 +1041,10 @@ def create_appeal(
               AND reporter_id = ?
               AND status = 'Approved'
             """,
-            (report_id, user_id)
+            (
+                report_id,
+                user_id
+            )
         ).fetchone()
 
         if not report:
@@ -1146,11 +1078,10 @@ def create_appeal(
                 description,
                 exposure_link,
                 status,
-                admin_notified,
                 created_at,
                 updated_at
             )
-            VALUES (?, ?, ?, ?, ?, 'Pending', 0, ?, ?)
+            VALUES (?, ?, ?, ?, ?, 'Pending', ?, ?)
             """,
             (
                 appeal_id,
@@ -1168,6 +1099,7 @@ def create_appeal(
         return appeal_id
 
     except Exception:
+
         conn.rollback()
         raise
 
@@ -1175,9 +1107,9 @@ def create_appeal(
         conn.close()
 
 
-# =====================================================
+# ==========================================
 # APPEAL FETCH
-# =====================================================
+# ==========================================
 
 def get_appeal(appeal_id):
 
@@ -1243,41 +1175,9 @@ def get_pending_appeals():
         conn.close()
 
 
-def set_appeal_notification_status(
-    appeal_id,
-    notified,
-    error=None
-):
-
-    conn = get_connection()
-
-    try:
-
-        conn.execute(
-            """
-            UPDATE appeals
-            SET admin_notified = ?,
-                notification_error = ?,
-                updated_at = ?
-            WHERE appeal_id = ?
-            """,
-            (
-                1 if notified else 0,
-                error,
-                current_time(),
-                appeal_id
-            )
-        )
-
-        conn.commit()
-
-    finally:
-        conn.close()
-
-
-# =====================================================
+# ==========================================
 # UPDATE APPEAL STATUS
-# =====================================================
+# ==========================================
 
 def update_appeal_status(
     appeal_id,
@@ -1335,7 +1235,8 @@ def update_appeal_status(
             conn.execute(
                 """
                 UPDATE reports
-                SET status = 'Appeal Cleared',
+                SET
+                    status = 'Appeal Cleared',
                     updated_at = ?
                 WHERE report_id = ?
                   AND status = 'Approved'
@@ -1349,7 +1250,8 @@ def update_appeal_status(
             conn.execute(
                 """
                 UPDATE scammers
-                SET is_cleared = 1,
+                SET
+                    is_cleared = 1,
                     updated_at = ?
                 WHERE id = ?
                 """,
@@ -1362,7 +1264,8 @@ def update_appeal_status(
         conn.execute(
             """
             UPDATE appeals
-            SET status = ?,
+            SET
+                status = ?,
                 reviewed_by = ?,
                 review_note = ?,
                 updated_at = ?
@@ -1386,6 +1289,7 @@ def update_appeal_status(
         return True
 
     except Exception:
+
         conn.rollback()
         raise
 
@@ -1393,9 +1297,9 @@ def update_appeal_status(
         conn.close()
 
 
-# =====================================================
+# ==========================================
 # MODERATOR MANAGEMENT
-# =====================================================
+# ==========================================
 
 def add_moderator(user_id, added_by):
 
@@ -1406,7 +1310,9 @@ def add_moderator(user_id, added_by):
         cursor = conn.execute(
             """
             INSERT OR IGNORE INTO moderators (
-                user_id, added_by, added_at
+                user_id,
+                added_by,
+                added_at
             )
             VALUES (?, ?, ?)
             """,
@@ -1432,7 +1338,10 @@ def remove_moderator(user_id):
     try:
 
         cursor = conn.execute(
-            "DELETE FROM moderators WHERE user_id = ?",
+            """
+            DELETE FROM moderators
+            WHERE user_id = ?
+            """,
             (user_id,)
         )
 
@@ -1451,7 +1360,11 @@ def is_moderator(user_id):
     try:
 
         row = conn.execute(
-            "SELECT user_id FROM moderators WHERE user_id = ?",
+            """
+            SELECT user_id
+            FROM moderators
+            WHERE user_id = ?
+            """,
             (user_id,)
         ).fetchone()
 
@@ -1481,21 +1394,27 @@ def get_all_moderators():
         conn.close()
 
 
-# Compatibility alias.
-get_moderators = get_all_moderators
+def get_moderators():
+
+    return get_all_moderators()
 
 
-# =====================================================
+# ==========================================
 # ADMIN ACTIVITY
-# =====================================================
+# ==========================================
 
 def add_admin_activity(
     admin_id,
-    admin_username=None,
-    action="Action",
+    admin_username="",
+    action=None,
     target_id=None,
     details=None
 ):
+
+    # Backward compatibility for older calls.
+    if action is None and admin_username:
+        action = admin_username
+        admin_username = ""
 
     conn = get_connection()
 
@@ -1515,8 +1434,8 @@ def add_admin_activity(
             """,
             (
                 admin_id,
-                admin_username,
-                action,
+                admin_username or "",
+                action or "UNKNOWN",
                 str(target_id) if target_id is not None else None,
                 details,
                 current_time()
@@ -1525,19 +1444,25 @@ def add_admin_activity(
 
         conn.commit()
 
+        return True
+
     finally:
         conn.close()
 
 
 def log_admin_activity(
     admin_id,
-    admin_username=None,
-    action="Action",
+    admin_username="",
+    action=None,
     target_id=None,
     details=None
 ):
 
-    add_admin_activity(
+    if action is None and admin_username:
+        action = admin_username
+        admin_username = ""
+
+    return add_admin_activity(
         admin_id=admin_id,
         admin_username=admin_username,
         action=action,
@@ -1568,9 +1493,9 @@ def get_admin_activity(limit=50):
         conn.close()
 
 
-# =====================================================
+# ==========================================
 # GROUP MANAGEMENT
-# =====================================================
+# ==========================================
 
 def add_group(group_id, group_name, group_link):
 
@@ -1604,6 +1529,8 @@ def add_group(group_id, group_name, group_link):
         )
 
         conn.commit()
+
+        return True
 
     finally:
         conn.close()
@@ -1653,9 +1580,9 @@ def get_all_groups():
         conn.close()
 
 
-# =====================================================
-# BOT SETTINGS / BANNERS
-# =====================================================
+# ==========================================
+# BOT SETTINGS
+# ==========================================
 
 def set_setting(key, value):
 
@@ -1678,13 +1605,15 @@ def set_setting(key, value):
                 updated_at = excluded.updated_at
             """,
             (
-                key,
-                str(value) if value is not None else None,
+                str(key),
+                str(value),
                 current_time()
             )
         )
 
         conn.commit()
+
+        return True
 
     finally:
         conn.close()
@@ -1702,13 +1631,10 @@ def get_setting(key, default=None):
             FROM bot_settings
             WHERE setting_key = ?
             """,
-            (key,)
+            (str(key),)
         ).fetchone()
 
-        if not row:
-            return default
-
-        return row["setting_value"]
+        return row["setting_value"] if row else default
 
     finally:
         conn.close()
@@ -1721,8 +1647,11 @@ def delete_setting(key):
     try:
 
         cursor = conn.execute(
-            "DELETE FROM bot_settings WHERE setting_key = ?",
-            (key,)
+            """
+            DELETE FROM bot_settings
+            WHERE setting_key = ?
+            """,
+            (str(key),)
         )
 
         conn.commit()
@@ -1732,6 +1661,10 @@ def delete_setting(key):
     finally:
         conn.close()
 
+
+# ==========================================
+# BANNER MANAGEMENT
+# ==========================================
 
 def set_banner(banner_type, file_id):
 
@@ -1744,8 +1677,8 @@ def set_banner(banner_type, file_id):
     if banner_type not in allowed:
         raise ValueError("Invalid banner type.")
 
-    set_setting(
-        f"{banner_type}_banner",
+    return set_setting(
+        f"banner_{banner_type}",
         file_id
     )
 
@@ -1759,10 +1692,10 @@ def get_banner(banner_type):
     }
 
     if banner_type not in allowed:
-        raise ValueError("Invalid banner type.")
+        return None
 
     return get_setting(
-        f"{banner_type}_banner"
+        f"banner_{banner_type}"
     )
 
 
@@ -1775,16 +1708,16 @@ def remove_banner(banner_type):
     }
 
     if banner_type not in allowed:
-        raise ValueError("Invalid banner type.")
+        return False
 
     return delete_setting(
-        f"{banner_type}_banner"
+        f"banner_{banner_type}"
     )
 
 
-# =====================================================
+# ==========================================
 # DASHBOARD STATISTICS
-# =====================================================
+# ==========================================
 
 def get_dashboard_stats():
 
@@ -1868,6 +1801,10 @@ def get_dashboard_stats():
         conn.close()
 
 
+# ==========================================
+# PUBLIC STATISTICS
+# ==========================================
+
 def get_public_stats():
 
     stats = get_dashboard_stats()
@@ -1882,9 +1819,9 @@ def get_public_stats():
     }
 
 
-# =====================================================
+# ==========================================
 # BROADCAST RECORDS
-# =====================================================
+# ==========================================
 
 def create_broadcast(
     admin_id,
@@ -1941,7 +1878,8 @@ def update_broadcast(
         conn.execute(
             """
             UPDATE broadcasts
-            SET status = ?,
+            SET
+                status = ?,
                 total_recipients = ?,
                 successful = ?,
                 failed = ?,
@@ -1966,9 +1904,9 @@ def update_broadcast(
         conn.close()
 
 
-# =====================================================
+# ==========================================
 # BACKUP HISTORY
-# =====================================================
+# ==========================================
 
 def add_backup_history(
     file_name,
@@ -2000,32 +1938,36 @@ def add_backup_history(
 
         conn.commit()
 
+        return True
+
     finally:
         conn.close()
 
 
-# =====================================================
+# ==========================================
 # BACKUP DATABASE
-# =====================================================
+# ==========================================
 
 def create_database_backup(destination):
 
     if not destination:
         raise ValueError("Backup destination is required.")
 
-    folder = os.path.dirname(destination)
-
-    if folder:
-        os.makedirs(folder, exist_ok=True)
-
     source = get_connection()
 
     try:
 
+        os.makedirs(
+            os.path.dirname(destination) or ".",
+            exist_ok=True
+        )
+
         target = sqlite3.connect(destination)
 
         try:
+
             source.backup(target)
+
         finally:
             target.close()
 
@@ -2035,9 +1977,9 @@ def create_database_backup(destination):
         source.close()
 
 
-# =====================================================
-# VALIDATE BACKUP
-# =====================================================
+# ==========================================
+# RESTORE DATABASE
+# ==========================================
 
 def validate_backup_file(path):
 
@@ -2082,12 +2024,9 @@ def validate_backup_file(path):
             conn.close()
 
     except sqlite3.Error:
+
         return False
 
-
-# =====================================================
-# RESTORE DATABASE
-# =====================================================
 
 def restore_database_backup(path):
 
@@ -2125,16 +2064,12 @@ def restore_database_backup(path):
         path
     )
 
-    return (
-        safety_path
-        if os.path.exists(safety_path)
-        else None
-    )
+    return safety_path if os.path.exists(safety_path) else None
 
 
-# =====================================================
-# DIRECT INITIALIZATION
-# =====================================================
+# ==========================================
+# INITIALIZE WHEN RUN DIRECTLY
+# ==========================================
 
 if __name__ == "__main__":
 
@@ -2142,4 +2077,4 @@ if __name__ == "__main__":
 
     init_db()
 
-    print("Expose Mafia database initialized successfully.")
+    print("Database initialized successfully.")
