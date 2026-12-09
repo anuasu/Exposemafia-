@@ -1,4 +1,5 @@
 import logging
+from html import escape
 
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup
 from telegram.error import TelegramError
@@ -16,117 +17,97 @@ def get_exposure_keyboard(report):
     buttons = []
 
     scammer_chat_id = report.get("scammer_chat_id")
+    username = (report.get("scammer_username") or "").strip().lstrip("@")
+    scammer_label = f"@{username}" if username else f"ID: {scammer_chat_id or 'N/A'}"
+
     if scammer_chat_id:
-        buttons.append([
-            InlineKeyboardButton(
-                "🔎 View Scammer Account",
-                url=f"tg://openmessage?user_id={scammer_chat_id}",
-                style="primary"
-            )
-        ])
+        scammer_url = f"tg://openmessage?user_id={scammer_chat_id}"
+    elif username:
+        scammer_url = f"https://t.me/{username}"
+    else:
+        scammer_url = None
+
+    first_row = []
+    if scammer_url:
+        first_row.append(InlineKeyboardButton(
+            f"👤 {scammer_label}", url=scammer_url, style="primary"
+        ))
 
     proof_link = report.get("proof_link")
-
     if proof_link:
-        buttons.append([
-            InlineKeyboardButton(
-                "📎 View Submitted Proof",
-                url=proof_link,
-                style="success"
-            )
-        ])
+        first_row.append(InlineKeyboardButton(
+            "📎 View Proof", url=proof_link, style="success"
+        ))
+    if first_row:
+        buttons.append(first_row)
 
     buttons.append([
-        InlineKeyboardButton(
-            "🛡 Official MM",
-            url=config.OFFICIAL_MM_LINK,
-            style="success"
-        ),
-        InlineKeyboardButton(
-            "🌐 Community",
-            url=config.COMMUNITY_LINK,
-            style="primary"
-        )
+        InlineKeyboardButton("🛡 Official MM", url=config.OFFICIAL_MM_LINK, style="primary"),
+        InlineKeyboardButton("🌐 Community", url=config.COMMUNITY_LINK, style="success")
     ])
-
     return InlineKeyboardMarkup(buttons)
 
 
 # -------------------- EXPOSURE MESSAGE --------------------
 
 def build_exposure_text(report):
-    report_id = report.get("id", "N/A")
-    username = report.get("scammer_username") or "Not provided"
-    scammer_chat_id = report.get("scammer_chat_id") or "Not provided"
-    display_name = report.get("scammer_name") or "Not provided"
-    amount = report.get("amount") or "Not provided"
-    currency = report.get("currency") or ""
-    description = report.get("description") or "Not provided"
+    raw_report_id = str(report.get("report_id") or report.get("id") or "")
+    # Public-facing IDs use the short EV format, e.g. #EV 06.
+    digits = "".join(ch for ch in raw_report_id if ch.isdigit())
+    if not digits:
+        digits = str(report.get("id") or "")
+    try:
+        public_report_id = f"EV {int(digits):02d}"
+    except (TypeError, ValueError):
+        public_report_id = "EV N/A"
 
-    if username != "Not provided":
-        username = "@" + username.lstrip("@")
-
+    username = (report.get("scammer_username") or "").strip().lstrip("@")
+    chat_id = report.get("scammer_chat_id") or "Not Available"
+    username_line = f"👤 @{escape(username)}" if username else "👤 Username: Not Available"
     return (
-        "⚠️ *COMMUNITY REPORT*\n\n"
-        f"🆔 Report ID: `{report_id}`\n"
-        f"🔢 Chat ID: `{scammer_chat_id}`\n"
-        f"👤 Username: {username}\n"
-        f"📛 Display Name: {display_name}\n"
-        f"💰 Reported Amount: {amount} {currency}\n\n"
-        "📝 *Submitted Details:*\n"
-        f"{description}\n\n"
-        "━━━━━━━━━━━━━━━━━━\n"
-        "⚠️ *Important Notice*\n"
-        "This post contains a user-submitted allegation "
-        "reviewed by the moderation team. It is not independent "
-        "proof of wrongdoing. Please verify information carefully "
-        "before making any decision.\n\n"
-        "If you are the person named in this report, use the bot's "
-        "Appeal option to request a review."
+        f"{username_line}\n"
+        f"🔢 Chat ID: {escape(str(chat_id))}\n"
+        f"🆔 #{escape(public_report_id)}\n\n"
+        "⚠️ This account has been exposed by Expose Mafia.\n"
+        "Do not deal with this account. Please verify the available information before making any decision."
     )
 
 
 # -------------------- PUBLISH EXPOSURE --------------------
 
 async def publish_exposure(context, report):
-    """
-    Publishes an approved report to the exposure live channel.
-    """
-
+    """Publish the concise approved report card with optional banner."""
     if not config.EXPOSURE_LIVE_CHANNEL_ID:
         logger.error("EXPOSURE_LIVE_CHANNEL_ID is not configured.")
         return False
 
     try:
         text = build_exposure_text(report)
+        banner = database.get_setting("exposure_banner") or getattr(config, "EXPOSURE_BANNER", "")
+        if banner:
+            message = await context.bot.send_photo(
+                chat_id=config.EXPOSURE_LIVE_CHANNEL_ID,
+                photo=banner,
+                caption=text,
+                parse_mode="HTML",
+                reply_markup=get_exposure_keyboard(report)
+            )
+        else:
+            message = await context.bot.send_message(
+                chat_id=config.EXPOSURE_LIVE_CHANNEL_ID,
+                text=text,
+                parse_mode="HTML",
+                reply_markup=get_exposure_keyboard(report),
+                disable_web_page_preview=True
+            )
 
-        message = await context.bot.send_message(
-            chat_id=config.EXPOSURE_LIVE_CHANNEL_ID,
-            text=text,
-            parse_mode="Markdown",
-            reply_markup=get_exposure_keyboard(report),
-            disable_web_page_preview=True
-        )
-
-        database.set_exposure_message_id(
-            report["id"],
-            message.message_id
-        )
-
+        database.set_exposure_message_id(report["id"], message.message_id)
         return True
-
     except TelegramError:
-        logger.exception(
-            "Failed to publish exposure for report %s",
-            report.get("id")
-        )
+        logger.exception("Failed to publish exposure for report %s", report.get("id"))
         return False
-
     except Exception:
-        logger.exception(
-            "Unexpected error while publishing report %s",
-            report.get("id")
-        )
+        logger.exception("Unexpected exposure publication error for report %s", report.get("id"))
         return False
 
 
@@ -164,10 +145,10 @@ async def publish_appeal_cleared(context, report):
         return False
 
     try:
-        await context.bot.edit_message_text(
+        await context.bot.edit_message_caption(
             chat_id=config.EXPOSURE_LIVE_CHANNEL_ID,
             message_id=message_id,
-            text=build_appeal_cleared_text(report),
+            caption=build_appeal_cleared_text(report),
             parse_mode="Markdown",
             reply_markup=InlineKeyboardMarkup([
                 [
