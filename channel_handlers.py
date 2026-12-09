@@ -72,7 +72,7 @@ def build_exposure_text(report):
     return (
         "⚠️ <b>THIS ACCOUNT IS EXPOSED</b>\n\n"
         f"👤 <b>Username:</b> {username_display}\n"
-        f"🔢 <b>Chat ID:</b> {escape(str(chat_id))}\n"
+        f"🆔 <b>Chat ID:</b> {escape(str(chat_id))}\n"
         f"📊 <b>Total Reports:</b> {escape(str(total_reports))}\n\n"
         "<blockquote>"
         "This account has been reported and exposed by <b>Expose Mafia</b>. "
