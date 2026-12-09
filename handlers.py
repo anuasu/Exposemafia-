@@ -132,6 +132,38 @@ async def edit_or_reply(query, text, reply_markup=None):
         )
 
 
+
+
+async def edit_report_prompt(context, chat_id, text, reply_markup=None):
+    """Edit the same bot message throughout the report wizard."""
+    message_id = context.user_data.get("report_prompt_message_id")
+
+    if message_id:
+        try:
+            return await context.bot.edit_message_text(
+                chat_id=chat_id,
+                message_id=message_id,
+                text=text,
+                reply_markup=reply_markup,
+                parse_mode=ParseMode.HTML,
+                disable_web_page_preview=True,
+            )
+        except TelegramError as exc:
+            # If the old prompt was deleted or is no longer editable,
+            # create one replacement and remember its ID.
+            logger.warning("Could not edit report prompt; sending replacement: %s", exc)
+
+    message = await context.bot.send_message(
+        chat_id=chat_id,
+        text=text,
+        reply_markup=reply_markup,
+        parse_mode=ParseMode.HTML,
+        disable_web_page_preview=True,
+    )
+    context.user_data["report_prompt_message_id"] = message.message_id
+    return message
+
+
 async def private_only(update):
     if update.effective_chat.type != "private":
         await update.effective_message.reply_text(
@@ -327,15 +359,17 @@ async def create_report(update, context):
         return
 
     context.user_data["report_data"] = {}
+    context.user_data["report_prompt_message_id"] = query.message.message_id
 
     set_state(context, "username")
 
-    await edit_or_reply(
-        query,
-        "<b>Create Report</b>\n\n"
-        "Step 1/8: Reported person's Telegram username enter karein.\n"
+    await edit_report_prompt(
+        context, query.message.chat_id,
+        "<b>📝 CREATE REPORT</b>\n\n"
+        "<b>Step 1/8 — Telegram Username</b>\n\n"
+        "Enter the reported person's Telegram username.\n"
         "Example: @username\n\n"
-        "Username available nahi hai to Skip karein.",
+        "If unavailable, you can skip this step.",
         skip_keyboard()
     )
 
@@ -344,138 +378,88 @@ async def process_report(update, context):
 
     state = get_state(context)
     text = (update.message.text or "").strip()
-
     data = context.user_data.setdefault("report_data", {})
+    chat_id = update.effective_chat.id
 
     if state == "username":
+        username = text.lstrip("@")
+        if not re.fullmatch(r"[A-Za-z0-9_]{5,32}", username):
+            await edit_report_prompt(
+                context, chat_id,
+                "<b>Step 1/8 — Telegram Username</b>\n\n"
+                "Invalid username. Enter a valid username or use Skip.",
+                skip_keyboard()
+            )
+            return
 
-        if text.lower() == "skip":
-            data["scammer_username"] = None
-
-        else:
-            username = text.lstrip("@")
-
-            if not re.fullmatch(r"[A-Za-z0-9_]{5,32}", username):
-                await update.message.reply_text(
-                    "Invalid username. Please try again or use the Skip button.",
-                    reply_markup=skip_keyboard()
-                )
-                return
-
-            data["scammer_username"] = username
-
+        data["scammer_username"] = username
         set_state(context, "chat_id")
-
-        await update.message.reply_text(
-            "Step 2/8: Telegram Chat ID enter karein. Ye required hai.",
-            reply_markup=cancel_keyboard()
+        await edit_report_prompt(
+            context, chat_id,
+            "<b>Step 2/8 — Telegram Chat ID</b>\n\n"
+            "Enter the reported person's numeric Telegram Chat ID. This field is required.",
+            cancel_keyboard()
         )
-
         return
 
     if state == "chat_id":
-
         try:
             data["scammer_chat_id"] = int(text)
         except ValueError:
-            await update.message.reply_text(
+            await edit_report_prompt(
+                context, chat_id,
+                "<b>Step 2/8 — Telegram Chat ID</b>\n\n"
                 "Invalid Chat ID. Please enter a numeric Chat ID.",
-                reply_markup=cancel_keyboard()
+                cancel_keyboard()
             )
-            return
-
-        if not data.get("scammer_username") and not data.get("scammer_chat_id"):
-            await update.message.reply_text(
-                "Username ya Chat ID mein se kam se kam ek required hai."
-            )
-            set_state(context, "username")
             return
 
         set_state(context, "display_name")
-
-        await update.message.reply_text(
-            "Step 3/8: Display name enter karein.",
-            reply_markup=cancel_keyboard()
+        await edit_report_prompt(
+            context, chat_id,
+            "<b>Step 3/8 — Display Name</b>\n\nEnter the reported person's display name.",
+            cancel_keyboard()
         )
-
         return
 
     if state == "display_name":
-
+        if not text:
+            await edit_report_prompt(context, chat_id, "Display name cannot be empty. Please enter it.", cancel_keyboard())
+            return
         data["scammer_name"] = text[:100]
-
         set_state(context, "amount")
-
-        await update.message.reply_text(
-            "Step 4/8: Disputed amount enter karein.",
-            reply_markup=cancel_keyboard()
-        )
-
+        await edit_report_prompt(context, chat_id, "<b>Step 4/8 — Disputed Amount</b>\n\nEnter the disputed amount.", cancel_keyboard())
         return
 
     if state == "amount":
-
         try:
             amount = float(text.replace(",", ""))
-
             if amount <= 0:
                 raise ValueError
-
             data["amount"] = amount
-
         except ValueError:
-            await update.message.reply_text(
-                "Please enter a valid amount.",
-                reply_markup=cancel_keyboard()
-            )
+            await edit_report_prompt(context, chat_id, "<b>Step 4/8 — Disputed Amount</b>\n\nPlease enter a valid amount greater than zero.", cancel_keyboard())
             return
-
         set_state(context, "currency")
-
-        await update.message.reply_text(
-            "Step 5/8: Currency select karein.",
-            reply_markup=currency_keyboard()
-        )
-
+        await edit_report_prompt(context, chat_id, "<b>Step 5/8 — Currency</b>\n\nSelect the currency.", currency_keyboard())
         return
 
     if state == "description":
-
         if len(text) < 10:
-            await update.message.reply_text(
-                "Description minimum 10 characters ki honi chahiye."
-            )
+            await edit_report_prompt(context, chat_id, "<b>Step 6/8 — Description</b>\n\nDescription must contain at least 10 characters. Please try again.", cancel_keyboard())
             return
-
         data["description"] = text[:3000]
-
         set_state(context, "proof_link")
-
-        await update.message.reply_text(
-            "Step 7/8: Proof ka Telegram link send karein. Ye required hai.",
-            reply_markup=cancel_keyboard()
-        )
-
+        await edit_report_prompt(context, chat_id, "<b>Step 7/8 — Proof Link</b>\n\nSend the Telegram link to the proof. This field is required.", cancel_keyboard())
         return
 
     if state == "proof_link":
-
-        if not re.match(
-            r"^https://t\.me/[A-Za-z0-9_+/=?-]+$",
-            text
-        ):
-            await update.message.reply_text(
-                "Valid Telegram proof link send karein.",
-                reply_markup=cancel_keyboard()
-            )
+        if not re.match(r"^https://t\.me/[A-Za-z0-9_+/=?-]+$", text):
+            await edit_report_prompt(context, chat_id, "<b>Step 7/8 — Proof Link</b>\n\nPlease send a valid Telegram proof link. This field is required.", cancel_keyboard())
             return
-
         data["proof_link"] = text
-
         set_state(context, "confirm")
-
         await show_report_confirmation(update, context)
-
         return
 
 
@@ -496,9 +480,9 @@ async def skip_field(update, context):
     data["scammer_username"] = None
     set_state(context, "chat_id")
 
-    await edit_or_reply(
-        query,
-        "Step 2/8: Telegram Chat ID enter karein. Ye required hai.",
+    await edit_report_prompt(
+        context, query.message.chat_id,
+        "<b>Step 2/8 — Telegram Chat ID</b>\n\nEnter the reported person's numeric Telegram Chat ID. This field is required.",
         cancel_keyboard()
     )
 
@@ -524,10 +508,9 @@ async def select_currency(update, context):
 
     set_state(context, "description")
 
-    await edit_or_reply(
-        query,
-        "Step 6/8: Report ki complete description enter karein.\n\n"
-        "Sirf factual information aur relevant details share karein.",
+    await edit_report_prompt(
+        context, query.message.chat_id,
+        "<b>Step 6/8 — Description</b>\n\nEnter the complete report description. Share factual information and relevant details only.",
         cancel_keyboard()
     )
 
@@ -552,18 +535,10 @@ async def show_report_confirmation(update, context):
         "Submit karne ke baad report admin review mein jayegi."
     )
 
-    if update.callback_query:
-        await edit_or_reply(
-            update.callback_query,
-            text,
-            report_confirmation_keyboard()
-        )
-    else:
-        await update.message.reply_text(
-            text,
-            reply_markup=report_confirmation_keyboard(),
-            parse_mode=ParseMode.HTML
-        )
+    await edit_report_prompt(
+        context, update.effective_chat.id, text,
+        report_confirmation_keyboard()
+    )
 
 
 # =====================================================
