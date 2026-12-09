@@ -1,5 +1,7 @@
 import asyncio
 import logging
+import os
+
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
@@ -14,7 +16,9 @@ from moderation_handlers import register_moderation_handlers
 from appeal_handlers import register_appeal_handlers
 
 
-# -------------------- LOGGING --------------------
+# =====================================================
+# LOGGING
+# =====================================================
 
 logging.basicConfig(
     format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
@@ -26,26 +30,60 @@ logger = logging.getLogger(__name__)
 TIMEZONE = ZoneInfo(config.TIMEZONE)
 
 
-# -------------------- DAILY BACKUP --------------------
+# =====================================================
+# BACKUP DIRECTORY
+# =====================================================
+
+DATABASE_DIRECTORY = os.path.dirname(
+    os.path.abspath(config.DATABASE_FILE)
+)
+
+BACKUP_DIRECTORY = os.path.join(
+    DATABASE_DIRECTORY,
+    "backups"
+)
+
+
+def get_backup_path():
+    os.makedirs(
+        BACKUP_DIRECTORY,
+        exist_ok=True
+    )
+
+    timestamp = datetime.now(TIMEZONE).strftime(
+        "%Y%m%d_%H%M%S"
+    )
+
+    return os.path.join(
+        BACKUP_DIRECTORY,
+        f"expose_mafia_{timestamp}.db"
+    )
+
+
+# =====================================================
+# DAILY BACKUP
+# =====================================================
 
 async def daily_backup_loop(application):
     """
-    Automatically creates a database backup every midnight.
-    Timezone is taken from config.py.
+    Creates a daily database backup at configured local time.
     """
 
     while True:
+
         try:
             now = datetime.now(TIMEZONE)
 
             tomorrow = now.date() + timedelta(days=1)
 
+            backup_time = datetime.strptime(
+                config.BACKUP_TIME,
+                "%H:%M"
+            ).time()
+
             next_backup = datetime.combine(
                 tomorrow,
-                datetime.strptime(
-                    config.BACKUP_TIME,
-                    "%H:%M"
-                ).time(),
+                backup_time,
                 tzinfo=TIMEZONE
             )
 
@@ -55,30 +93,49 @@ async def daily_backup_loop(application):
             )
 
             logger.info(
-                "Next automatic backup: %s",
+                "Next database backup scheduled at %s",
                 next_backup.isoformat()
             )
 
             await asyncio.sleep(wait_seconds)
 
-            backup_path = database.create_database_backup()
+            backup_path = get_backup_path()
 
-            if not backup_path:
-                raise RuntimeError("Backup function returned no file path.")
+            backup_result = database.create_database_backup(
+                backup_path
+            )
+
+            if not backup_result or not os.path.isfile(backup_path):
+                raise RuntimeError(
+                    "Database backup file was not created."
+                )
+
+            database.add_backup_history(
+                file_name=os.path.basename(backup_path),
+                backup_type="Automatic",
+                created_by=None
+            )
+
+            logger.info(
+                "Database backup created: %s",
+                backup_path
+            )
 
             for admin_id in config.SUPER_ADMIN_IDS:
+
                 try:
                     with open(backup_path, "rb") as backup_file:
+
                         await application.bot.send_document(
                             chat_id=admin_id,
                             document=backup_file,
-                            filename="expose_mafia_backup.db",
+                            filename=os.path.basename(backup_path),
                             caption=(
-                                "🗄️ *Automatic Database Backup*\n\n"
+                                "🗄️ <b>Automatic Database Backup</b>\n\n"
                                 "Your daily Expose Mafia database backup "
                                 "has been created successfully."
                             ),
-                            parse_mode="Markdown"
+                            parse_mode="HTML"
                         )
 
                 except Exception:
@@ -88,7 +145,7 @@ async def daily_backup_loop(application):
                     )
 
         except asyncio.CancelledError:
-            logger.info("Daily backup task stopped.")
+            logger.info("Daily backup task cancelled.")
             raise
 
         except Exception:
@@ -96,45 +153,67 @@ async def daily_backup_loop(application):
             await asyncio.sleep(60)
 
 
-# -------------------- POST INIT --------------------
+# =====================================================
+# POST INIT
+# =====================================================
 
 async def post_init(application):
     """
-    Initializes database and starts background backup task.
+    Initializes database and starts the backup scheduler.
     """
 
     database.init_db()
 
-    application.create_task(
+    task = application.create_task(
         daily_backup_loop(application),
         name="daily_database_backup"
     )
+
+    application.bot_data["daily_backup_task"] = task
 
     logger.info("Database initialized.")
     logger.info("Daily backup scheduler started.")
 
 
-# -------------------- POST SHUTDOWN --------------------
+# =====================================================
+# POST SHUTDOWN
+# =====================================================
 
 async def post_shutdown(application):
     """
-    Stops background tasks safely.
+    Stops the scheduled backup task safely.
     """
 
-    for task in list(application._Application__create_task_tasks):
-        if not task.done():
-            task.cancel()
+    task = application.bot_data.get(
+        "daily_backup_task"
+    )
 
-    logger.info("Bot shutdown completed.")
+    if task and not task.done():
+
+        task.cancel()
+
+        try:
+            await task
+        except asyncio.CancelledError:
+            pass
+        except Exception:
+            logger.exception(
+                "Error while stopping backup task."
+            )
+
+    logger.info("Expose Mafia Bot shutdown completed.")
 
 
-# -------------------- MAIN --------------------
+# =====================================================
+# MAIN
+# =====================================================
 
 def main():
 
     if not config.BOT_TOKEN:
         raise RuntimeError(
-            "BOT_TOKEN is missing. Set it in hosting environment variables."
+            "BOT_TOKEN is missing. "
+            "Please configure it in your hosting environment."
         )
 
     application = (
@@ -158,10 +237,14 @@ def main():
     register_appeal_handlers(application)
 
     logger.info("All handlers registered.")
-    logger.info("Expose Mafia Bot is starting...")
+    logger.info("Starting Expose Mafia Bot...")
 
     application.run_polling(
-        allowed_updates=["message", "callback_query", "chat_member"]
+        allowed_updates=[
+            "message",
+            "callback_query",
+            "chat_member"
+        ]
     )
 
 
