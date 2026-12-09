@@ -1,45 +1,42 @@
+# =====================================================
+# EXPOSE MAFIA - ADMIN HANDLERS
+# =====================================================
+
 import os
-import logging
-import sqlite3
 import html
+import logging
+import asyncio
 import tempfile
+
+from datetime import datetime
+from zoneinfo import ZoneInfo
 
 from telegram import (
     Update,
     InlineKeyboardButton,
     InlineKeyboardMarkup,
 )
+
 from telegram.constants import ParseMode
 from telegram.error import TelegramError
+
 from telegram.ext import (
     ContextTypes,
     CommandHandler,
     CallbackQueryHandler,
     MessageHandler,
-    ConversationHandler,
     filters,
 )
 
 import config
 import database
-import keyboards
 
 
 logger = logging.getLogger(__name__)
 
-ADMIN_STATES = {
-    "add_moderator",
-    "remove_moderator",
-    "broadcast_message",
-    "broadcast_confirm",
-    "restore_backup",
-    "restore_confirm",
-    "add_group",
-    "remove_group",
-    "set_welcome_banner",
-    "set_exposure_banner",
-    "set_appeal_banner",
-}
+TIMEZONE = ZoneInfo(
+    getattr(config, "TIMEZONE", "Asia/Kolkata")
+)
 
 
 # =====================================================
@@ -47,7 +44,9 @@ ADMIN_STATES = {
 # =====================================================
 
 def esc(value):
-    return html.escape(str(value if value is not None else "N/A"))
+    return html.escape(
+        str(value if value is not None else "N/A")
+    )
 
 
 def is_super_admin(user_id):
@@ -63,18 +62,24 @@ def is_moderator(user_id):
 
 
 def is_admin(user_id):
-    return is_super_admin(user_id) or is_moderator(user_id)
+    return (
+        is_super_admin(user_id)
+        or is_moderator(user_id)
+    )
 
 
 def private_admin_only(update):
+
     return bool(
         update.effective_chat
         and update.effective_chat.type == "private"
+        and update.effective_user
         and is_admin(update.effective_user.id)
     )
 
 
 def admin_keyboard(super_admin=False):
+
     rows = [
         [
             InlineKeyboardButton(
@@ -103,6 +108,7 @@ def admin_keyboard(super_admin=False):
     ]
 
     if super_admin:
+
         rows.extend([
             [
                 InlineKeyboardButton(
@@ -141,6 +147,7 @@ def admin_keyboard(super_admin=False):
 
 
 def admin_back_keyboard():
+
     return InlineKeyboardMarkup([
         [
             InlineKeyboardButton(
@@ -151,39 +158,81 @@ def admin_back_keyboard():
     ])
 
 
-async def show_admin_message(query, text, markup=None):
+def cancel_keyboard():
+
+    return InlineKeyboardMarkup([
+        [
+            InlineKeyboardButton(
+                "❌ Cancel",
+                callback_data="cancel_admin_action"
+            )
+        ]
+    ])
+
+
+async def show_admin_message(
+    query,
+    text,
+    markup=None
+):
+
     try:
+
         await query.edit_message_text(
             text=text,
             reply_markup=markup,
             parse_mode=ParseMode.HTML,
             disable_web_page_preview=True
         )
+
     except TelegramError:
-        await query.message.reply_text(
-            text=text,
-            reply_markup=markup,
-            parse_mode=ParseMode.HTML,
-            disable_web_page_preview=True
-        )
+
+        try:
+
+            await query.message.reply_text(
+                text=text,
+                reply_markup=markup,
+                parse_mode=ParseMode.HTML,
+                disable_web_page_preview=True
+            )
+
+        except TelegramError:
+            logger.exception("Unable to display admin message")
 
 
 async def deny(query):
+
     await query.answer(
         "You don't have permission to use this option.",
         show_alert=True
     )
 
 
-async def log_admin_action(context, admin_id, action, details=""):
+async def log_admin_action(
+    context,
+    admin_id,
+    action,
+    details=""
+):
+
     try:
+
         database.log_admin_activity(
             admin_id=admin_id,
             action=action,
             details=details
         )
+
     except Exception:
         logger.exception("Admin activity logging failed")
+
+
+def get_user_id_from_row(user):
+
+    if isinstance(user, dict):
+        return user.get("user_id")
+
+    return user[0]
 
 
 # =====================================================
@@ -193,44 +242,66 @@ async def log_admin_action(context, admin_id, action, details=""):
 async def admin_panel(update, context):
 
     if update.callback_query:
+
         query = update.callback_query
         await query.answer()
+
         user_id = query.from_user.id
+
     else:
+
         user_id = update.effective_user.id
 
-    if not update.effective_chat or update.effective_chat.type != "private":
+    if update.effective_chat.type != "private":
+
         if update.effective_message:
+
             await update.effective_message.reply_text(
                 "Please use the admin panel in private chat."
             )
+
         return
 
     if not is_admin(user_id):
-        if update.effective_message:
+
+        if update.callback_query:
+            await deny(update.callback_query)
+
+        elif update.effective_message:
+
             await update.effective_message.reply_text(
                 "You are not authorized to access the admin panel."
             )
-        elif update.callback_query:
-            await deny(update.callback_query)
+
         return
+
+    role = (
+        "Super Admin"
+        if is_super_admin(user_id)
+        else "Moderator"
+    )
 
     text = (
         "<b>🛡 Expose Mafia Admin Panel</b>\n\n"
         f"Admin ID: <code>{user_id}</code>\n"
-        f"Role: <b>{'Super Admin' if is_super_admin(user_id) else 'Moderator'}</b>\n\n"
+        f"Role: <b>{role}</b>\n\n"
         "Select an option:"
     )
 
-    markup = admin_keyboard(is_super_admin(user_id))
+    markup = admin_keyboard(
+        is_super_admin(user_id)
+    )
 
     if update.callback_query:
+
         await show_admin_message(
             update.callback_query,
             text,
             markup
         )
+
     else:
+
         await update.effective_message.reply_text(
             text,
             reply_markup=markup,
@@ -243,13 +314,46 @@ async def close_admin(update, context):
     query = update.callback_query
     await query.answer()
 
+    if not is_admin(query.from_user.id):
+        await deny(query)
+        return
+
     try:
         await query.message.delete()
+
     except TelegramError:
+
         await show_admin_message(
             query,
             "Admin panel closed."
         )
+
+
+async def cancel_admin_action(update, context):
+
+    query = update.callback_query
+    await query.answer()
+
+    if not is_admin(query.from_user.id):
+        await deny(query)
+        return
+
+    for key in [
+        "admin_state",
+        "pending_remove_moderator",
+        "broadcast_text",
+        "restore_path",
+    ]:
+
+        context.user_data.pop(key, None)
+
+    await show_admin_message(
+        query,
+        "Action cancelled.",
+        admin_keyboard(
+            is_super_admin(query.from_user.id)
+        )
+    )
 
 
 # =====================================================
@@ -267,6 +371,8 @@ async def dashboard(update, context):
 
     stats = database.get_dashboard_stats() or {}
 
+    moderators = database.get_all_moderators() or []
+
     text = (
         "<b>📊 Admin Dashboard</b>\n\n"
         f"👥 Total Users: <b>{stats.get('total_users', 0)}</b>\n"
@@ -276,7 +382,8 @@ async def dashboard(update, context):
         f"❌ Rejected Reports: <b>{stats.get('rejected_reports', 0)}</b>\n"
         f"🛡 Appeal Cleared: <b>{stats.get('appeal_cleared_reports', 0)}</b>\n"
         f"📩 Pending Appeals: <b>{stats.get('pending_appeals', 0)}</b>\n"
-        f"👮 Moderators: <b>{stats.get('total_moderators', 0)}</b>"
+        f"👮 Moderators: <b>{len(moderators)}</b>\n"
+        f"👥 Managed Groups: <b>{stats.get('total_groups', 0)}</b>"
     )
 
     await show_admin_message(
@@ -353,14 +460,7 @@ async def add_moderator(update, context):
     await show_admin_message(
         query,
         "Send the Telegram numeric User ID of the new moderator.",
-        InlineKeyboardMarkup([
-            [
-                InlineKeyboardButton(
-                    "❌ Cancel",
-                    callback_data="cancel_admin_action"
-                )
-            ]
-        ])
+        cancel_keyboard()
     )
 
 
@@ -373,26 +473,34 @@ async def moderator_list(update, context):
         await deny(query)
         return
 
-    moderators = database.get_moderators() or []
+    moderators = database.get_all_moderators() or []
 
     if not moderators:
+
         await show_admin_message(
             query,
             "No moderators found.",
             admin_back_keyboard()
         )
+
         return
 
     lines = ["<b>👮 Moderator List</b>\n"]
 
     for moderator in moderators:
-        user_id = (
-            moderator.get("user_id")
-            if isinstance(moderator, dict)
-            else moderator[0]
-        )
 
-        lines.append(f"• <code>{user_id}</code>")
+        user_id = moderator.get("user_id")
+
+        username = moderator.get("username")
+
+        if username:
+            lines.append(
+                f"• <code>{user_id}</code> — @{esc(username)}"
+            )
+        else:
+            lines.append(
+                f"• <code>{user_id}</code>"
+            )
 
     await show_admin_message(
         query,
@@ -420,7 +528,10 @@ async def super_admin_list(update, context):
     lines = ["<b>👑 Super Admins</b>\n"]
 
     for user_id in config.SUPER_ADMIN_IDS:
-        lines.append(f"• <code>{user_id}</code>")
+
+        lines.append(
+            f"• <code>{user_id}</code>"
+        )
 
     await show_admin_message(
         query,
@@ -445,20 +556,17 @@ async def remove_moderator(update, context):
         await deny(query)
         return
 
-    moderators = database.get_moderators() or []
+    moderators = database.get_all_moderators() or []
 
     rows = []
 
     for moderator in moderators:
-        user_id = (
-            moderator.get("user_id")
-            if isinstance(moderator, dict)
-            else moderator[0]
-        )
+
+        user_id = moderator.get("user_id")
 
         rows.append([
             InlineKeyboardButton(
-                f"Remove {user_id}",
+                f"➖ Remove {user_id}",
                 callback_data=f"remove_mod_{user_id}"
             )
         ])
@@ -470,12 +578,14 @@ async def remove_moderator(update, context):
         )
     ])
 
-    if not rows or len(rows) == 1:
+    if not moderators:
+
         await show_admin_message(
             query,
             "No moderators available to remove.",
             admin_back_keyboard()
         )
+
         return
 
     await show_admin_message(
@@ -495,9 +605,18 @@ async def select_remove_moderator(update, context):
         return
 
     try:
-        user_id = int(query.data.replace("remove_mod_", ""))
+
+        user_id = int(
+            query.data.replace("remove_mod_", "")
+        )
+
     except ValueError:
-        await query.answer("Invalid user ID.", show_alert=True)
+
+        await query.answer(
+            "Invalid user ID.",
+            show_alert=True
+        )
+
         return
 
     context.user_data["pending_remove_moderator"] = user_id
@@ -539,15 +658,28 @@ async def confirm_remove_moderator(update, context):
     )
 
     if not user_id:
+
         await show_admin_message(
             query,
             "No moderator selected.",
             admin_back_keyboard()
         )
+
         return
 
     try:
-        database.remove_moderator(user_id)
+
+        removed = database.remove_moderator(user_id)
+
+        if not removed:
+
+            await show_admin_message(
+                query,
+                "Moderator was not found.",
+                admin_back_keyboard()
+            )
+
+            return
 
         await log_admin_action(
             context,
@@ -563,6 +695,7 @@ async def confirm_remove_moderator(update, context):
         )
 
     except Exception:
+
         logger.exception("Moderator removal failed")
 
         await show_admin_message(
@@ -589,17 +722,10 @@ async def broadcast_menu(update, context):
 
     await show_admin_message(
         query,
-        "📢 <b>Broadcast</b>\n\n"
-        "Send the message you want to broadcast to all bot users.\n"
-        "Text messages are supported in this version.",
-        InlineKeyboardMarkup([
-            [
-                InlineKeyboardButton(
-                    "❌ Cancel",
-                    callback_data="cancel_admin_action"
-                )
-            ]
-        ])
+        "<b>📢 Broadcast</b>\n\n"
+        "Send the text message you want to broadcast "
+        "to all registered bot users.",
+        cancel_keyboard()
     )
 
 
@@ -655,21 +781,25 @@ async def confirm_broadcast(update, context):
         return
 
     if context.user_data.get("admin_state") != "broadcast_confirm":
+
         await show_admin_message(
             query,
             "Broadcast session expired.",
             admin_back_keyboard()
         )
+
         return
 
     text = context.user_data.get("broadcast_text")
 
     if not text:
+
         await show_admin_message(
             query,
             "No broadcast message found.",
             admin_back_keyboard()
         )
+
         return
 
     users = database.get_all_users() or []
@@ -684,35 +814,36 @@ async def confirm_broadcast(update, context):
 
     for user in users:
 
-        user_id = (
-            user.get("user_id")
-            if isinstance(user, dict)
-            else user[0]
-        )
+        user_id = get_user_id_from_row(user)
+
+        if not user_id:
+            failed += 1
+            continue
 
         try:
+
             await context.bot.send_message(
                 chat_id=user_id,
                 text=text
             )
+
             success += 1
 
         except TelegramError:
             failed += 1
 
-        await context.application.create_task(
-            context.application.process_update(
-                Update(update_id=0)
-            )
-        ) if False else asyncio_sleep()
+        await asyncio.sleep(
+            getattr(config, "BROADCAST_DELAY", 0.05)
+        )
 
     context.user_data.pop("admin_state", None)
     context.user_data.pop("broadcast_text", None)
 
     await query.message.reply_text(
-        "✅ <b>Broadcast Completed</b>\n\n"
-        f"Successful: <b>{success}</b>\n"
-        f"Failed: <b>{failed}</b>",
+        "<b>✅ Broadcast Completed</b>\n\n"
+        f"👤 Total Users: <b>{len(users)}</b>\n"
+        f"✅ Successful: <b>{success}</b>\n"
+        f"❌ Failed: <b>{failed}</b>",
         parse_mode=ParseMode.HTML,
         reply_markup=admin_back_keyboard()
     )
@@ -722,13 +853,6 @@ async def confirm_broadcast(update, context):
         query.from_user.id,
         "BROADCAST",
         f"Success: {success}, Failed: {failed}"
-    )
-
-
-async def asyncio_sleep():
-    import asyncio
-    await asyncio.sleep(
-        getattr(config, "BROADCAST_DELAY", 0.05)
     )
 
 
@@ -785,12 +909,40 @@ async def create_backup(update, context):
     backup_path = None
 
     try:
-        backup_path = database.create_database_backup()
 
-        if not backup_path or not os.path.exists(backup_path):
-            raise FileNotFoundError("Backup file was not created.")
+        backup_dir = os.path.join(
+            os.path.dirname(database.DATABASE_FILE) or ".",
+            "backups"
+        )
+
+        os.makedirs(backup_dir, exist_ok=True)
+
+        timestamp = datetime.now(
+            TIMEZONE
+        ).strftime("%Y%m%d_%H%M%S")
+
+        backup_path = os.path.join(
+            backup_dir,
+            f"expose_mafia_{timestamp}.db"
+        )
+
+        database.create_database_backup(
+            backup_path
+        )
+
+        if not os.path.exists(backup_path):
+            raise FileNotFoundError(
+                "Backup file was not created."
+            )
+
+        database.add_backup_history(
+            file_name=os.path.basename(backup_path),
+            backup_type="Manual",
+            created_by=query.from_user.id
+        )
 
         with open(backup_path, "rb") as backup_file:
+
             await context.bot.send_document(
                 chat_id=query.from_user.id,
                 document=backup_file,
@@ -812,11 +964,12 @@ async def create_backup(update, context):
         )
 
     except Exception:
+
         logger.exception("Backup creation failed")
 
         await show_admin_message(
             query,
-            "❌ Backup creation failed.",
+            "❌ Backup creation failed. Check server logs.",
             admin_back_keyboard()
         )
 
@@ -834,16 +987,10 @@ async def restore_backup(update, context):
 
     await show_admin_message(
         query,
+        "<b>♻️ Restore Backup</b>\n\n"
         "Send the SQLite database backup file as a document.\n\n"
         "Only a valid Expose Mafia database backup can be restored.",
-        InlineKeyboardMarkup([
-            [
-                InlineKeyboardButton(
-                    "❌ Cancel",
-                    callback_data="cancel_admin_action"
-                )
-            ]
-        ])
+        cancel_keyboard()
     )
 
 
@@ -858,36 +1005,48 @@ async def receive_restore_backup(update, context):
     document = update.message.document
 
     if not document:
+
         await update.message.reply_text(
             "Please send a database file as a document."
         )
+
         return
 
-    if not document.file_name.lower().endswith((".db", ".sqlite", ".sqlite3")):
+    filename = document.file_name or ""
+
+    if not filename.lower().endswith(
+        (".db", ".sqlite", ".sqlite3")
+    ):
+
         await update.message.reply_text(
             "Invalid file. Please send an SQLite database backup."
         )
+
         return
 
-    file = await context.bot.get_file(document.file_id)
+    file = await context.bot.get_file(
+        document.file_id
+    )
 
-    temp_dir = tempfile.gettempdir()
     backup_path = os.path.join(
-        temp_dir,
+        tempfile.gettempdir(),
         f"expose_restore_{update.effective_user.id}.db"
     )
 
-    await file.download_to_drive(backup_path)
+    await file.download_to_drive(
+        backup_path
+    )
 
     try:
-        valid = database.validate_backup_file(backup_path)
 
-        if not valid:
+        if not database.validate_backup_file(backup_path):
+
             os.remove(backup_path)
 
             await update.message.reply_text(
                 "Invalid database backup. Restore cancelled."
             )
+
             return
 
         context.user_data["restore_path"] = backup_path
@@ -909,15 +1068,16 @@ async def receive_restore_backup(update, context):
         ])
 
         await update.message.reply_text(
-            "⚠️ <b>Restore Confirmation</b>\n\n"
-            "Current database will be replaced by this backup.\n"
-            "A restore se pehle existing database ka safety backup create karna zaroori hai.\n\n"
+            "<b>⚠️ Restore Confirmation</b>\n\n"
+            "The current database will be replaced by this backup.\n"
+            "A safety backup of the current database will be created first.\n\n"
             "Continue?",
             reply_markup=markup,
             parse_mode=ParseMode.HTML
         )
 
     except Exception:
+
         logger.exception("Backup validation failed")
 
         await update.message.reply_text(
@@ -935,20 +1095,27 @@ async def confirm_restore(update, context):
         return
 
     if context.user_data.get("admin_state") != "restore_confirm":
+
         await show_admin_message(
             query,
             "Restore session expired.",
             admin_back_keyboard()
         )
+
         return
 
     backup_path = context.user_data.get("restore_path")
 
     try:
-        if not backup_path or not os.path.exists(backup_path):
-            raise FileNotFoundError("Backup file not found.")
 
-        database.restore_database_backup(backup_path)
+        if not backup_path or not os.path.exists(backup_path):
+            raise FileNotFoundError(
+                "Backup file not found."
+            )
+
+        database.restore_database_backup(
+            backup_path
+        )
 
         await log_admin_action(
             context,
@@ -964,6 +1131,7 @@ async def confirm_restore(update, context):
         )
 
     except Exception:
+
         logger.exception("Database restore failed")
 
         await show_admin_message(
@@ -973,12 +1141,15 @@ async def confirm_restore(update, context):
         )
 
     finally:
+
         context.user_data.pop("admin_state", None)
         context.user_data.pop("restore_path", None)
 
         if backup_path and os.path.exists(backup_path):
+
             try:
                 os.remove(backup_path)
+
             except OSError:
                 pass
 
@@ -1043,9 +1214,11 @@ async def add_group(update, context):
 
     await show_admin_message(
         query,
-        "Send group Chat ID, for example:\n"
+        "<b>➕ Add Group</b>\n\n"
+        "Send the Telegram Group Chat ID.\n\n"
+        "Example:\n"
         "<code>-1001234567890</code>",
-        admin_back_keyboard()
+        cancel_keyboard()
     )
 
 
@@ -1063,7 +1236,7 @@ async def remove_group(update, context):
     await show_admin_message(
         query,
         "Send the Chat ID of the group you want to remove.",
-        admin_back_keyboard()
+        cancel_keyboard()
     )
 
 
@@ -1079,26 +1252,34 @@ async def group_list(update, context):
     groups = database.get_all_groups() or []
 
     if not groups:
+
         await show_admin_message(
             query,
             "No groups found.",
             admin_back_keyboard()
         )
+
         return
 
     lines = ["<b>👥 Group List</b>\n"]
 
     for group in groups:
-        if isinstance(group, dict):
-            chat_id = group.get("chat_id")
-            title = group.get("title", "")
-        else:
-            chat_id = group[0]
-            title = group[1] if len(group) > 1 else ""
+
+        group_id = group.get("group_id")
+        group_name = group.get("group_name")
+        group_link = group.get("group_link")
 
         lines.append(
-            f"• <code>{esc(chat_id)}</code> {esc(title)}"
+            f"• <b>{esc(group_name)}</b>\n"
+            f"ID: <code>{esc(group_id)}</code>"
         )
+
+        if group_link:
+            lines.append(
+                f"Link: {esc(group_link)}"
+            )
+
+        lines.append("")
 
     await show_admin_message(
         query,
@@ -1147,6 +1328,18 @@ async def banner_management(update, context):
         ],
         [
             InlineKeyboardButton(
+                "🗑 Remove Exposure Banner",
+                callback_data="remove_exposure_banner"
+            )
+        ],
+        [
+            InlineKeyboardButton(
+                "🗑 Remove Appeal Banner",
+                callback_data="remove_appeal_banner"
+            )
+        ],
+        [
+            InlineKeyboardButton(
                 "⬅️ Admin Panel",
                 callback_data="admin_panel"
             )
@@ -1156,7 +1349,7 @@ async def banner_management(update, context):
     await show_admin_message(
         query,
         "<b>🖼 Banner Management</b>\n\n"
-        "Select the banner you want to update.",
+        "Select the banner you want to update or remove.",
         markup
     )
 
@@ -1170,19 +1363,36 @@ async def set_banner(update, context):
         await deny(query)
         return
 
-    banner_type = query.data.replace("set_", "")
+    banner_type = query.data.replace(
+        "set_", ""
+    ).replace(
+        "_banner", ""
+    )
 
-    context.user_data["admin_state"] = banner_type
+    if banner_type not in {
+        "welcome",
+        "exposure",
+        "appeal"
+    }:
+        await query.answer(
+            "Invalid banner type.",
+            show_alert=True
+        )
+        return
+
+    context.user_data["admin_state"] = (
+        f"set_{banner_type}_banner"
+    )
 
     await show_admin_message(
         query,
-        "Send the new banner as a photo.\n\n"
-        "Note: This upload will be stored for the current bot process only "
-        "unless persistent banner storage is configured."
+        f"<b>🖼 Set {banner_type.title()} Banner</b>\n\n"
+        "Send the new banner as a photo.",
+        cancel_keyboard()
     )
 
 
-async def remove_welcome_banner(update, context):
+async def remove_banner(update, context):
 
     query = update.callback_query
     await query.answer()
@@ -1191,40 +1401,123 @@ async def remove_welcome_banner(update, context):
         await deny(query)
         return
 
-    await show_admin_message(
-        query,
-        "Welcome banner removal requires persistent banner settings. "
-        "This action is not enabled in this version.",
-        admin_back_keyboard()
+    banner_type = query.data.replace(
+        "remove_", ""
+    ).replace(
+        "_banner", ""
     )
 
+    if banner_type not in {
+        "welcome",
+        "exposure",
+        "appeal"
+    }:
 
-# =====================================================
-# CANCEL ADMIN ACTION
-# =====================================================
+        await query.answer(
+            "Invalid banner type.",
+            show_alert=True
+        )
 
-async def cancel_admin_action(update, context):
-
-    query = update.callback_query
-    await query.answer()
-
-    if not is_admin(query.from_user.id):
-        await deny(query)
         return
 
-    for key in [
-        "admin_state",
-        "pending_remove_moderator",
-        "broadcast_text",
-        "restore_path"
-    ]:
-        context.user_data.pop(key, None)
+    try:
 
-    await show_admin_message(
-        query,
-        "Action cancelled.",
-        admin_keyboard(is_super_admin(query.from_user.id))
-    )
+        removed = database.remove_banner(
+            banner_type
+        )
+
+        if removed:
+
+            message = (
+                f"✅ {banner_type.title()} banner removed."
+            )
+
+        else:
+
+            message = (
+                f"No {banner_type.title()} banner was saved."
+            )
+
+        await log_admin_action(
+            context,
+            query.from_user.id,
+            "REMOVE_BANNER",
+            banner_type
+        )
+
+        await show_admin_message(
+            query,
+            message,
+            admin_back_keyboard()
+        )
+
+    except Exception:
+
+        logger.exception("Banner removal failed")
+
+        await show_admin_message(
+            query,
+            "Unable to remove banner.",
+            admin_back_keyboard()
+        )
+
+
+async def receive_banner_photo(update, context):
+
+    if not is_super_admin(update.effective_user.id):
+        return
+
+    state = context.user_data.get("admin_state")
+
+    banner_types = {
+        "set_welcome_banner": "welcome",
+        "set_exposure_banner": "exposure",
+        "set_appeal_banner": "appeal",
+    }
+
+    if state not in banner_types:
+        return
+
+    banner_type = banner_types[state]
+
+    if not update.message.photo:
+        return
+
+    file_id = update.message.photo[-1].file_id
+
+    try:
+
+        database.set_banner(
+            banner_type,
+            file_id
+        )
+
+        context.user_data.pop(
+            "admin_state",
+            None
+        )
+
+        await log_admin_action(
+            context,
+            update.effective_user.id,
+            "SET_BANNER",
+            banner_type
+        )
+
+        await update.message.reply_text(
+            f"✅ <b>{banner_type.title()} banner saved successfully.</b>\n\n"
+            "The banner is stored permanently in the database.",
+            parse_mode=ParseMode.HTML,
+            reply_markup=admin_keyboard(True)
+        )
+
+    except Exception:
+
+        logger.exception("Banner saving failed")
+
+        await update.message.reply_text(
+            "❌ Unable to save banner. Please check server logs."
+        )
 
 
 # =====================================================
@@ -1233,32 +1526,59 @@ async def cancel_admin_action(update, context):
 
 async def admin_text_router(update, context):
 
-    if not update.message or not is_admin(update.effective_user.id):
+    if not update.message:
+        return
+
+    if not is_admin(update.effective_user.id):
         return
 
     state = context.user_data.get("admin_state")
-    text = (update.message.text or "").strip()
+
+    text = (
+        update.message.text or ""
+    ).strip()
+
+    # -----------------------------
+    # ADD MODERATOR
+    # -----------------------------
 
     if state == "add_moderator":
 
+        if not is_super_admin(update.effective_user.id):
+            return
+
         try:
+
             user_id = int(text)
 
             if user_id <= 0:
                 raise ValueError
 
             if is_super_admin(user_id):
+
                 await update.message.reply_text(
                     "This user is already a Super Admin."
                 )
+
                 return
 
-            database.add_moderator(
+            added = database.add_moderator(
                 user_id=user_id,
                 added_by=update.effective_user.id
             )
 
-            context.user_data.pop("admin_state", None)
+            if not added:
+
+                await update.message.reply_text(
+                    "This user is already a moderator."
+                )
+
+                return
+
+            context.user_data.pop(
+                "admin_state",
+                None
+            )
 
             await log_admin_action(
                 context,
@@ -1274,11 +1594,13 @@ async def admin_text_router(update, context):
             )
 
         except ValueError:
+
             await update.message.reply_text(
                 "Please enter a valid numeric Telegram User ID."
             )
 
         except Exception:
+
             logger.exception("Add moderator failed")
 
             await update.message.reply_text(
@@ -1287,34 +1609,54 @@ async def admin_text_router(update, context):
 
         return
 
+    # -----------------------------
+    # ADD GROUP
+    # -----------------------------
+
     if state == "add_group":
 
-        try:
-            chat_id = int(text)
+        if not is_super_admin(update.effective_user.id):
+            return
 
-            if chat_id >= 0:
+        try:
+
+            group_id = int(text)
+
+            if group_id >= 0:
                 raise ValueError
 
             database.add_group(
-                chat_id=chat_id,
-                title="Managed Group",
-                added_by=update.effective_user.id
+                group_id=group_id,
+                group_name="Managed Group",
+                group_link=None
             )
 
-            context.user_data.pop("admin_state", None)
+            context.user_data.pop(
+                "admin_state",
+                None
+            )
+
+            await log_admin_action(
+                context,
+                update.effective_user.id,
+                "ADD_GROUP",
+                str(group_id)
+            )
 
             await update.message.reply_text(
-                f"✅ Group added: <code>{chat_id}</code>",
+                f"✅ Group added: <code>{group_id}</code>",
                 parse_mode=ParseMode.HTML,
                 reply_markup=admin_keyboard(True)
             )
 
         except ValueError:
+
             await update.message.reply_text(
                 "Please enter a valid negative Telegram Chat ID."
             )
 
         except Exception:
+
             logger.exception("Add group failed")
 
             await update.message.reply_text(
@@ -1323,27 +1665,54 @@ async def admin_text_router(update, context):
 
         return
 
+    # -----------------------------
+    # REMOVE GROUP
+    # -----------------------------
+
     if state == "remove_group":
 
+        if not is_super_admin(update.effective_user.id):
+            return
+
         try:
-            chat_id = int(text)
 
-            database.remove_group(chat_id)
+            group_id = int(text)
 
-            context.user_data.pop("admin_state", None)
+            removed = database.remove_group(
+                group_id
+            )
+
+            context.user_data.pop(
+                "admin_state",
+                None
+            )
+
+            await log_admin_action(
+                context,
+                update.effective_user.id,
+                "REMOVE_GROUP",
+                str(group_id)
+            )
+
+            result = (
+                "✅ Group removed."
+                if removed
+                else "Group was not found."
+            )
 
             await update.message.reply_text(
-                f"Group removal processed: <code>{chat_id}</code>",
-                parse_mode=ParseMode.HTML,
+                result,
                 reply_markup=admin_keyboard(True)
             )
 
         except ValueError:
+
             await update.message.reply_text(
                 "Please enter a valid Chat ID."
             )
 
         except Exception:
+
             logger.exception("Remove group failed")
 
             await update.message.reply_text(
@@ -1352,20 +1721,36 @@ async def admin_text_router(update, context):
 
         return
 
+    # -----------------------------
+    # BROADCAST
+    # -----------------------------
+
     if state == "broadcast_message":
-        await receive_broadcast(update, context)
+
+        await receive_broadcast(
+            update,
+            context
+        )
+
         return
 
 
 # =====================================================
-# REGISTER HANDLERS
+# REGISTER ADMIN HANDLERS
 # =====================================================
 
 def register_admin_handlers(application):
 
+    # Admin command
+
     application.add_handler(
-        CommandHandler("admin", admin_panel)
+        CommandHandler(
+            "admin",
+            admin_panel
+        )
     )
+
+    # Main panel
 
     application.add_handler(
         CallbackQueryHandler(
@@ -1376,10 +1761,28 @@ def register_admin_handlers(application):
 
     application.add_handler(
         CallbackQueryHandler(
+            close_admin,
+            pattern=r"^close_admin$"
+        )
+    )
+
+    application.add_handler(
+        CallbackQueryHandler(
+            cancel_admin_action,
+            pattern=r"^cancel_admin_action$"
+        )
+    )
+
+    # Dashboard
+
+    application.add_handler(
+        CallbackQueryHandler(
             dashboard,
             pattern=r"^dashboard$"
         )
     )
+
+    # Moderator management
 
     application.add_handler(
         CallbackQueryHandler(
@@ -1430,6 +1833,8 @@ def register_admin_handlers(application):
         )
     )
 
+    # Broadcast
+
     application.add_handler(
         CallbackQueryHandler(
             broadcast_menu,
@@ -1443,6 +1848,8 @@ def register_admin_handlers(application):
             pattern=r"^confirm_broadcast$"
         )
     )
+
+    # Backup
 
     application.add_handler(
         CallbackQueryHandler(
@@ -1472,6 +1879,8 @@ def register_admin_handlers(application):
         )
     )
 
+    # Groups
+
     application.add_handler(
         CallbackQueryHandler(
             group_management,
@@ -1500,6 +1909,8 @@ def register_admin_handlers(application):
         )
     )
 
+    # Banners
+
     application.add_handler(
         CallbackQueryHandler(
             banner_management,
@@ -1516,72 +1927,39 @@ def register_admin_handlers(application):
 
     application.add_handler(
         CallbackQueryHandler(
-            remove_welcome_banner,
-            pattern=r"^remove_welcome_banner$"
+            remove_banner,
+            pattern=r"^remove_(welcome_banner|exposure_banner|appeal_banner)$"
         )
     )
 
-    application.add_handler(
-        CallbackQueryHandler(
-            cancel_admin_action,
-            pattern=r"^cancel_admin_action$"
-        )
-    )
-
-    application.add_handler(
-        CallbackQueryHandler(
-            close_admin,
-            pattern=r"^close_admin$"
-        )
-    )
+    # Admin photo and document handlers.
+    # Group 1 prevents conflict with public message router.
 
     application.add_handler(
         MessageHandler(
             filters.PHOTO,
             receive_banner_photo
-        )
+        ),
+        group=1
     )
 
     application.add_handler(
         MessageHandler(
             filters.Document.ALL,
             receive_restore_backup
-        )
+        ),
+        group=1
     )
+
+    # Admin text router.
+    # Must be in group 1 because public router uses group 0.
 
     application.add_handler(
         MessageHandler(
             filters.TEXT & ~filters.COMMAND,
             admin_text_router
-        )
+        ),
+        group=1
     )
 
-
-# =====================================================
-# RECEIVE BANNER PHOTO
-# =====================================================
-
-async def receive_banner_photo(update, context):
-
-    if not is_super_admin(update.effective_user.id):
-        return
-
-    state = context.user_data.get("admin_state")
-
-    if state not in [
-        "welcome_banner",
-        "exposure_banner",
-        "appeal_banner"
-    ]:
-        return
-
-    photo = update.message.photo[-1]
-
-    context.user_data[f"{state}_file_id"] = photo.file_id
-    context.user_data.pop("admin_state", None)
-
-    await update.message.reply_text(
-        "Banner photo received.\n\n"
-        "Persistent banner saving is not connected yet. "
-        "The file ID has been saved only in this session."
-    )
+    logger.info("Admin handlers registered successfully.")
