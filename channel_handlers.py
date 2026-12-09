@@ -14,23 +14,24 @@ logger = logging.getLogger(__name__)
 # -------------------- EXPOSURE KEYBOARD --------------------
 
 def get_exposure_keyboard(report):
-    buttons = []
+    """Build the four-button layout used on the original exposure card."""
+    rows = []
 
-    scammer_chat_id = report.get("scammer_chat_id")
+    chat_id = report.get("scammer_chat_id")
     username = (report.get("scammer_username") or "").strip().lstrip("@")
-    scammer_label = f"@{username}" if username else f"ID: {scammer_chat_id or 'N/A'}"
 
-    if scammer_chat_id:
-        scammer_url = f"tg://openmessage?user_id={scammer_chat_id}"
+    if chat_id:
+        profile_url = f"tg://openmessage?user_id={chat_id}"
     elif username:
-        scammer_url = f"https://t.me/{username}"
+        profile_url = f"https://t.me/{username}"
     else:
-        scammer_url = None
+        profile_url = None
 
+    # Row 1: Profile and proof side by side.
     first_row = []
-    if scammer_url:
+    if profile_url:
         first_row.append(InlineKeyboardButton(
-            f"👤 {scammer_label}", url=scammer_url, style="primary"
+            "👤 View Profile", url=profile_url, style="primary"
         ))
 
     proof_link = report.get("proof_link")
@@ -39,37 +40,43 @@ def get_exposure_keyboard(report):
             "📎 View Proof", url=proof_link, style="success"
         ))
     if first_row:
-        buttons.append(first_row)
+        rows.append(first_row)
 
-    buttons.append([
-        InlineKeyboardButton("🛡 Official MM", url=config.OFFICIAL_MM_LINK, style="primary"),
-        InlineKeyboardButton("🌐 Community", url=config.COMMUNITY_LINK, style="success")
+    # Keep Official MM and Community on separate full-width rows.
+    rows.append([
+        InlineKeyboardButton(
+            "🛡️ Official MM", url=config.OFFICIAL_MM_LINK, style="danger"
+        )
     ])
-    return InlineKeyboardMarkup(buttons)
+    rows.append([
+        InlineKeyboardButton(
+            "🌐 Community", url=config.COMMUNITY_LINK, style="success"
+        )
+    ])
+    return InlineKeyboardMarkup(rows)
 
 
 # -------------------- EXPOSURE MESSAGE --------------------
 
 def build_exposure_text(report):
-    raw_report_id = str(report.get("report_id") or report.get("id") or "")
-    # Public-facing IDs use the short EV format, e.g. #EV 06.
-    digits = "".join(ch for ch in raw_report_id if ch.isdigit())
-    if not digits:
-        digits = str(report.get("id") or "")
-    try:
-        public_report_id = f"EV {int(digits):02d}"
-    except (TypeError, ValueError):
-        public_report_id = "EV N/A"
-
+    """Return the original professional exposure-card caption."""
     username = (report.get("scammer_username") or "").strip().lstrip("@")
-    chat_id = report.get("scammer_chat_id") or "Not Available"
-    username_line = f"👤 @{escape(username)}" if username else "👤 Username: Not Available"
+    username_value = f"@{escape(username)}" if username else "N/A"
+    chat_id = report.get("scammer_chat_id") or "N/A"
+
+    # get_report() supplies this count after the report is approved.
+    total_reports = report.get("total_approved_reports")
+    if total_reports is None:
+        total_reports = report.get("yd_score", 0)
+
     return (
-        f"{username_line}\n"
-        f"🔢 Chat ID: {escape(str(chat_id))}\n"
-        f"🆔 #{escape(public_report_id)}\n\n"
-        "⚠️ This account has been exposed by Expose Mafia.\n"
-        "Do not deal with this account. Please verify the available information before making any decision."
+        "⚠️ <b>THIS ACCOUNT IS EXPOSED</b>\n\n"
+        f"👤 <b>Username:</b> {username_value}\n"
+        f"🆔 <b>Chat ID:</b> {escape(str(chat_id))}\n"
+        f"📊 <b>Total Reports:</b> {escape(str(total_reports))}\n\n"
+        "<blockquote>This account has been reported and exposed by "
+        "<b>Expose Mafia</b>. Please review and verify the available proof "
+        "before dealing with this account.</blockquote>"
     )
 
 
