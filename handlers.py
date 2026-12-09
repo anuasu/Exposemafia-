@@ -217,7 +217,17 @@ async def show_main_menu(update, context):
         "Select an option below."
     )
 
-    banner = getattr(config, "WELCOME_BANNER", "")
+    # Welcome banners uploaded from Admin Panel are stored in the database.
+    # Load that saved Telegram file_id here instead of relying only on config.
+    try:
+        banner = database.get_banner("welcome")
+    except Exception:
+        logger.exception("Could not load welcome banner from database")
+        banner = None
+
+    # Backward-compatible fallback for static config-based installations.
+    if not banner:
+        banner = getattr(config, "WELCOME_BANNER", "")
 
     if banner:
         try:
