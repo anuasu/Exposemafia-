@@ -896,19 +896,14 @@ async def process_appeal(update, context):
 async def submit_appeal(update, context):
 
     query = update.callback_query
-    await query.answer()
-
     if get_state(context) != "appeal_confirm":
-        await query.answer(
-            "Appeal session expired.",
-            show_alert=True
-        )
+        await query.answer("Appeal session expired. Please start again.", show_alert=True)
         return
 
+    await query.answer()
     data = context.user_data.get("appeal_data", {})
 
     try:
-
         appeal_id = database.create_appeal(
             report_id=data["report_id"],
             user_id=query.from_user.id,
@@ -916,42 +911,74 @@ async def submit_appeal(update, context):
             exposure_link=data["exposure_link"]
         )
 
-        try:
-            await context.bot.send_message(
-                chat_id=config.ADMIN_LOG_CHANNEL_ID,
-                text=(
-                    "📩 <b>New Appeal Submitted</b>\n\n"
-                    f"<b>Appeal ID:</b> {escape(appeal_id)}\n"
-                    f"<b>Report ID:</b> {escape(data['report_id'])}\n"
-                    f"<b>User ID:</b> <code>{query.from_user.id}</code>\n"
-                    f"<b>Description:</b>\n{escape(data['description'])}\n"
-                    f"<b>Exposure Link:</b> {escape(data['exposure_link'])}\n"
-                    "<b>Status:</b> Pending"
-                ),
-                reply_markup=keyboards.appeal_review_keyboard(appeal_id),
-                parse_mode=ParseMode.HTML,
-                disable_web_page_preview=True
-            )
+        notification_text = (
+            "📩 <b>NEW APPEAL SUBMITTED</b>\n\n"
+            f"<b>Appeal ID:</b> <code>{escape(appeal_id)}</code>\n"
+            f"<b>Report ID:</b> <code>{escape(data['report_id'])}</code>\n"
+            f"<b>User:</b> {escape(query.from_user.full_name)}\n"
+            f"<b>User ID:</b> <code>{query.from_user.id}</code>\n\n"
+            f"<b>Reason:</b>\n{escape(data['description'])}\n\n"
+            f"<b>Exposure Link:</b> {escape(data['exposure_link'])}\n"
+            "<b>Status:</b> ⏳ Pending"
+        )
 
-        except TelegramError:
-            logger.exception("Appeal notification failed")
+        destinations = []
+        log_chat = getattr(config, "ADMIN_LOG_CHANNEL_ID", None)
+        if log_chat:
+            destinations.append(log_chat)
+        destinations.extend(getattr(config, "SUPER_ADMIN_IDS", []))
+        try:
+            moderators = database.get_all_moderators() or []
+            for moderator in moderators:
+                moderator_id = moderator.get("user_id") if isinstance(moderator, dict) else moderator[0]
+                if moderator_id:
+                    destinations.append(moderator_id)
+        except Exception:
+            logger.exception("Could not load moderators for appeal notification")
+
+        sent_to = set()
+        delivered = False
+        delivery_errors = []
+        for destination in destinations:
+            if destination in sent_to:
+                continue
+            sent_to.add(destination)
+            try:
+                await context.bot.send_message(
+                    chat_id=destination,
+                    text=notification_text,
+                    reply_markup=keyboards.appeal_review_keyboard(appeal_id),
+                    parse_mode=ParseMode.HTML,
+                    disable_web_page_preview=True
+                )
+                delivered = True
+            except TelegramError as exc:
+                delivery_errors.append(f"{destination}: {exc}")
+                logger.exception("Appeal %s notification failed for %s", appeal_id, destination)
 
         context.user_data.clear()
+        if delivered:
+            confirmation = (
+                "✅ <b>Appeal Submitted Successfully!</b>\n\n"
+                f"Appeal ID: <code>{escape(appeal_id)}</code>\n"
+                "Status: Pending"
+            )
+        else:
+            logger.error("Appeal %s saved but no admin notification delivered: %s", appeal_id, delivery_errors)
+            confirmation = (
+                "⚠️ <b>Appeal Saved, Notification Delayed</b>\n\n"
+                f"Appeal ID: <code>{escape(appeal_id)}</code>\n"
+                "Your appeal is saved, but the admin notification could not be delivered. "
+                "Please contact the bot support team."
+            )
 
-        await edit_or_reply(
-            query,
-            "✅ <b>Appeal Submitted Successfully!</b>\n\n"
-            f"Appeal ID: <code>{escape(appeal_id)}</code>\n"
-            "Status: Pending",
-            back_keyboard()
-        )
+        await edit_or_reply(query, confirmation, back_keyboard())
 
     except Exception:
         logger.exception("Appeal submission failed")
-
-        await query.answer(
-            "Appeal submit nahi ho payi.",
-            show_alert=True
+        await query.message.reply_text(
+            "Appeal submit nahi ho payi. Please try again later.",
+            reply_markup=back_keyboard()
         )
 
 
