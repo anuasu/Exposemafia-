@@ -153,8 +153,16 @@ async def publish_appeal_cleared(context, report):
 
     try:
         markup = InlineKeyboardMarkup([
-            [InlineKeyboardButton("🛡 Official MM", url=config.OFFICIAL_MM_LINK)],
-            [InlineKeyboardButton("🌐 Community", url=config.COMMUNITY_LINK)]
+            [InlineKeyboardButton(
+                "🛡️ OFFICIAL MM",
+                url=config.OFFICIAL_MM_LINK,
+                style="success"
+            )],
+            [InlineKeyboardButton(
+                "🌐 COMMUNITY",
+                url=config.COMMUNITY_LINK,
+                style="success"
+            )]
         ])
         appeal_banner = database.get_banner("appeal") or getattr(config, "APPEAL_CLEARED_BANNER", "")
 
@@ -167,7 +175,7 @@ async def publish_appeal_cleared(context, report):
                     media=InputMediaPhoto(
                         media=appeal_banner,
                         caption=build_appeal_cleared_text(report),
-                        parse_mode="Markdown"
+                        parse_mode="HTML"
                     ),
                     reply_markup=markup
                 )
@@ -177,7 +185,7 @@ async def publish_appeal_cleared(context, report):
                     chat_id=config.EXPOSURE_LIVE_CHANNEL_ID,
                     message_id=message_id,
                     text=build_appeal_cleared_text(report),
-                    parse_mode="Markdown",
+                    parse_mode="HTML",
                     reply_markup=markup,
                     disable_web_page_preview=True
                 )
@@ -186,7 +194,7 @@ async def publish_appeal_cleared(context, report):
                 chat_id=config.EXPOSURE_LIVE_CHANNEL_ID,
                 message_id=message_id,
                 caption=build_appeal_cleared_text(report),
-                parse_mode="Markdown",
+                parse_mode="HTML",
                 reply_markup=markup
             )
 
