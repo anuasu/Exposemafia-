@@ -1,149 +1,264 @@
+# ==========================================
+# EXPOSE MAFIA - KEYBOARDS
+# ==========================================
+
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup
 
-import config
-
 
 # ==========================================
-# BUTTON STYLE HELPERS
+# BUTTON HELPERS
 # ==========================================
 
-def blue(text, callback_data=None, url=None):
-    return InlineKeyboardButton(
-        text=text,
-        callback_data=callback_data,
-        url=url,
-        style="primary"
-    )
+def button(text, callback=None, url=None, style=None):
+
+    kwargs = {}
+
+    if callback:
+        kwargs["callback_data"] = callback
+
+    if url:
+        kwargs["url"] = url
+
+    if style:
+        kwargs["style"] = style
+
+    return InlineKeyboardButton(text, **kwargs)
 
 
-def green(text, callback_data=None, url=None):
-    return InlineKeyboardButton(
-        text=text,
-        callback_data=callback_data,
-        url=url,
-        style="success"
-    )
-
-
-def red(text, callback_data=None, url=None):
-    return InlineKeyboardButton(
-        text=text,
-        callback_data=callback_data,
-        url=url,
-        style="danger"
-    )
-
-
-# ==========================================
-# FORCE JOIN KEYBOARD
-# ==========================================
-
-def force_join_keyboard(*args, **kwargs):
-
-    rows = []
-
-    channels = [
-        ("📢 Main Channel", config.MAIN_CHANNEL_LINK),
-        ("🚨 Expose Channel", config.EXPOSE_CHANNEL_LINK),
-        ("👥 Main Community", config.MAIN_GROUP_LINK),
-    ]
-
-    for title, link in channels:
-        if link:
-            rows.append([blue(title, url=link)])
-
-    rows.append([
-        green("✅ VERIFY MEMBERSHIP", callback_data="check_join")
-    ])
+def markup(rows):
 
     return InlineKeyboardMarkup(rows)
 
 
 # ==========================================
-# MAIN MENU
+# FORCE JOIN
 # ==========================================
 
-def main_menu_keyboard():
+def force_join_keyboard():
 
-    keyboard = [
+    import config
 
+    return markup([
         [
-            red("🚨 CREATE A REPORT", callback_data="create_report")
-        ],
-
-        [
-            blue("⚖️ APPEAL", callback_data="appeal_menu"),
-            blue("🔍 SEARCH REPORT", callback_data="search_scammer")
-        ],
-
-        [
-            green("🤝 OFFICIAL MM", url=config.OFFICIAL_MM_LINK)
-        ],
-
-        [
-            blue("➕ ADD TO GROUP", callback_data="add_to_group")
-        ],
-
-    ]
-
-    return InlineKeyboardMarkup(keyboard)
-
-
-# ==========================================
-# REPORT FLOW
-# ==========================================
-
-def skip_keyboard():
-
-    return InlineKeyboardMarkup([
-        [
-            blue("⏭ SKIP", callback_data="skip")
+            button("📢 Main Channel", url=config.MAIN_CHANNEL_LINK)
         ],
         [
-            red("✖ CANCEL", callback_data="cancel")
+            button("🛡 Expose Mafia", url=config.EXPOSE_CHANNEL_LINK)
+        ],
+        [
+            button("👥 Main Group", url=config.MAIN_GROUP_LINK)
+        ],
+        [
+            button(
+                "✅ CHECK MEMBERSHIP",
+                callback="check_join",
+                style="success"
+            )
         ]
     ])
 
 
+get_force_join_keyboard = force_join_keyboard
+
+
+# ==========================================
+# PUBLIC MAIN MENU
+# ==========================================
+
+def main_menu_keyboard():
+
+    import config
+
+    return markup([
+        [
+            button(
+                "📝 CREATE REPORT",
+                callback="create_report",
+                style="primary"
+            )
+        ],
+        [
+            button(
+                "⚖️ APPEAL",
+                callback="appeal_menu",
+                style="primary"
+            )
+        ],
+        [
+            button(
+                "🔎 SEARCH USER",
+                callback="search_scammer",
+                style="primary"
+            )
+        ],
+        [
+            button(
+                "🤝 OFFICIAL MM",
+                url=config.OFFICIAL_MM_LINK
+            ),
+            button(
+                "👥 ADD GROUP",
+                callback="add_to_group"
+            )
+        ],
+        [
+            button(
+                "📊 STATISTICS",
+                callback="public_statistics",
+                style="success"
+            )
+        ]
+    ])
+
+
+get_main_menu = main_menu_keyboard
+
+
+# ==========================================
+# BACK / CANCEL
+# ==========================================
+
+def back_button(callback="back_to_menu"):
+
+    return [
+        button(
+            "⬅ BACK",
+            callback=callback,
+            style="primary"
+        )
+    ]
+
+
 def cancel_keyboard():
 
-    return InlineKeyboardMarkup([
+    return markup([
         [
-            red("✖ CANCEL REPORT", callback_data="cancel")
+            button(
+                "✖ CANCEL",
+                callback="cancel",
+                style="danger"
+            )
+        ]
+    ])
+
+
+def back_cancel_keyboard(back_callback="back_to_menu"):
+
+    return markup([
+        [
+            button(
+                "⬅ BACK",
+                callback=back_callback,
+                style="primary"
+            ),
+            button(
+                "✖ CANCEL",
+                callback="cancel",
+                style="danger"
+            )
+        ]
+    ])
+
+
+# ==========================================
+# PUBLIC STATISTICS
+# ==========================================
+
+def public_statistics_keyboard():
+
+    return markup([
+        [
+            button(
+                "🔄 REFRESH",
+                callback="public_statistics",
+                style="success"
+            )
+        ],
+        back_button()
+    ])
+
+
+# ==========================================
+# REPORT FORM
+# ==========================================
+
+def report_skip_keyboard():
+
+    return markup([
+        [
+            button(
+                "⏭ SKIP",
+                callback="skip_report_field",
+                style="primary"
+            )
+        ],
+        [
+            button(
+                "✖ CANCEL",
+                callback="cancel",
+                style="danger"
+            )
         ]
     ])
 
 
 def currency_keyboard():
 
-    return InlineKeyboardMarkup([
-        [
-            blue("🇮🇳 INR", callback_data="currency_INR"),
-            green("💵 USDT", callback_data="currency_USDT")
-        ],
-        [
-            red("✖ CANCEL", callback_data="cancel")
-        ]
+    currencies = [
+        ["INR", "USD"],
+        ["USDT", "BTC"],
+        ["ETH", "OTHER"]
+    ]
+
+    rows = []
+
+    for row in currencies:
+
+        rows.append([
+            button(
+                currency,
+                callback=f"currency_{currency}",
+                style="primary"
+            )
+            for currency in row
+        ])
+
+    rows.append([
+        button(
+            "✖ CANCEL",
+            callback="cancel",
+            style="danger"
+        )
     ])
+
+    return markup(rows)
 
 
 def report_confirmation_keyboard():
 
-    return InlineKeyboardMarkup([
+    return markup([
         [
-            green("✅ SUBMIT REPORT", callback_data="submit_report")
+            button(
+                "✅ SUBMIT REPORT",
+                callback="submit_report",
+                style="success"
+            )
         ],
         [
-            red("✖ CANCEL", callback_data="cancel")
+            button(
+                "✖ CANCEL",
+                callback="cancel",
+                style="danger"
+            )
         ]
     ])
 
 
 # ==========================================
-# APPEAL KEYBOARDS
+# APPEAL MENU
 # ==========================================
 
-def appeal_report_keyboard(reports):
+def appeal_list_keyboard(reports):
 
     rows = []
 
@@ -151,79 +266,102 @@ def appeal_report_keyboard(reports):
 
         report_id = report.get("report_id")
 
-        if report_id:
-            rows.append([
-                blue(
-                    f"📄 {report_id}",
-                    callback_data=f"appeal_{report_id}"
-                )
-            ])
+        if not report_id:
+            continue
 
-    rows.append([
-        red("⬅ BACK", callback_data="back_to_menu")
-    ])
+        rows.append([
+            button(
+                f"📄 {report_id}",
+                callback=f"appeal_{report_id}",
+                style="primary"
+            )
+        ])
 
-    return InlineKeyboardMarkup(rows)
+    rows.append(back_button())
+
+    return markup(rows)
 
 
 def appeal_confirmation_keyboard():
 
-    return InlineKeyboardMarkup([
+    return markup([
         [
-            green("✅ SUBMIT APPEAL", callback_data="submit_appeal")
+            button(
+                "✅ SUBMIT APPEAL",
+                callback="submit_appeal",
+                style="success"
+            )
         ],
         [
-            red("✖ CANCEL", callback_data="cancel")
+            button(
+                "✖ CANCEL",
+                callback="cancel",
+                style="danger"
+            )
         ]
     ])
 
 
 def appeal_review_keyboard(appeal_id):
 
-    return InlineKeyboardMarkup([
+    return markup([
         [
-            green(
+            button(
                 "✅ APPROVE APPEAL",
-                callback_data=f"approve_appeal_{appeal_id}"
+                callback=f"approve_appeal_{appeal_id}",
+                style="success"
             )
         ],
         [
-            red(
+            button(
                 "❌ REJECT APPEAL",
-                callback_data=f"reject_appeal_{appeal_id}"
-            )
-        ]
-    ])
-
-
-def appeal_cleared_keyboard(mm_link):
-
-    return InlineKeyboardMarkup([
-        [
-            green("🤝 USE OFFICIAL MM", url=mm_link)
-        ]
-    ])
-
-
-# ==========================================
-# REPORT REVIEW
-# ==========================================
-
-def report_review_keyboard(report_id):
-
-    return InlineKeyboardMarkup([
-        [
-            green(
-                "✅ APPROVE REPORT",
-                callback_data=f"approve_report_{report_id}"
+                callback=f"reject_appeal_{appeal_id}",
+                style="danger"
             )
         ],
         [
-            red(
-                "❌ REJECT REPORT",
-                callback_data=f"reject_report_{report_id}"
+            button(
+                "📄 VIEW REPORT",
+                callback=f"view_appeal_report_{appeal_id}",
+                style="primary"
             )
         ]
+    ])
+
+
+# ==========================================
+# SEARCH
+# ==========================================
+
+def search_keyboard():
+
+    return markup([
+        [
+            button(
+                "⬅ MAIN MENU",
+                callback="back_to_menu",
+                style="primary"
+            )
+        ]
+    ])
+
+
+# ==========================================
+# ADD GROUP
+# ==========================================
+
+def add_to_group_keyboard():
+
+    import config
+
+    return markup([
+        [
+            button(
+                "👥 OPEN MAIN GROUP",
+                url=config.MAIN_GROUP_LINK
+            )
+        ],
+        back_button()
     ])
 
 
@@ -231,80 +369,298 @@ def report_review_keyboard(report_id):
 # ADMIN PANEL
 # ==========================================
 
-def admin_panel_keyboard():
+def admin_panel_keyboard(super_admin=True):
 
-    keyboard = [
-
+    rows = [
         [
-            blue("📊 DASHBOARD", callback_data="admin_dashboard")
+            button(
+                "📊 DASHBOARD",
+                callback="admin_dashboard",
+                style="primary"
+            )
         ],
-
         [
-            blue("📋 REPORT MANAGEMENT", callback_data="report_management")
+            button(
+                "📋 REPORT MANAGEMENT",
+                callback="report_management",
+                style="primary"
+            )
         ],
-
         [
-            blue("⚖️ APPEAL MANAGEMENT", callback_data="appeal_management")
+            button(
+                "⚖️ APPEAL MANAGEMENT",
+                callback="appeal_management",
+                style="primary"
+            )
         ],
-
         [
-            blue("👥 USER MANAGEMENT", callback_data="user_management")
-        ],
-
-        [
-            blue("🔎 SEARCH USER", callback_data="search_user")
-        ],
-
-        [
-            blue("📢 BROADCAST", callback_data="broadcast_menu")
-        ],
-
-        [
-            blue("💾 BACKUP & RESTORE", callback_data="backup_menu")
-        ],
-
-        [
-            red("⬅ CLOSE PANEL", callback_data="close_admin")
+            button(
+                "📢 BROADCAST",
+                callback="broadcast_menu",
+                style="primary"
+            )
         ]
-
     ]
 
-    return InlineKeyboardMarkup(keyboard)
+    if super_admin:
+
+        rows.extend([
+            [
+                button(
+                    "🛡 MODERATOR MANAGEMENT",
+                    callback="admin_management",
+                    style="primary"
+                )
+            ],
+            [
+                button(
+                    "🖼 BANNER MANAGEMENT",
+                    callback="banner_management",
+                    style="primary"
+                )
+            ],
+            [
+                button(
+                    "👥 GROUP MANAGEMENT",
+                    callback="group_management",
+                    style="primary"
+                )
+            ],
+            [
+                button(
+                    "💾 BACKUP & RESTORE",
+                    callback="backup_menu",
+                    style="primary"
+                )
+            ]
+        ])
+
+    rows.append([
+        button(
+            "✖ CLOSE PANEL",
+            callback="close_admin",
+            style="danger"
+        )
+    ])
+
+    return markup(rows)
+
+
+admin_keyboard = admin_panel_keyboard
+get_admin_keyboard = admin_panel_keyboard
 
 
 # ==========================================
-# ADMIN MANAGEMENT
+# ADMIN DASHBOARD
 # ==========================================
 
-def admin_management_keyboard():
+def dashboard_keyboard():
 
-    return InlineKeyboardMarkup([
+    return markup([
         [
-            green("➕ ADD MODERATOR", callback_data="add_moderator")
+            button(
+                "🔄 REFRESH",
+                callback="admin_dashboard",
+                style="success"
+            )
         ],
         [
-            red("➖ REMOVE MODERATOR", callback_data="remove_moderator")
-        ],
-        [
-            blue("👥 MODERATOR LIST", callback_data="moderator_list")
-        ],
-        [
-            blue("🛡 SUPER ADMIN LIST", callback_data="super_admin_list")
-        ],
-        [
-            blue("⬅ BACK", callback_data="admin_panel")
+            button(
+                "⬅ ADMIN PANEL",
+                callback="admin_panel",
+                style="primary"
+            )
         ]
     ])
 
 
-def moderator_confirmation_keyboard():
+# ==========================================
+# REPORT MANAGEMENT
+# ==========================================
 
-    return InlineKeyboardMarkup([
+def report_management_keyboard():
+
+    return markup([
         [
-            green("✅ CONFIRM", callback_data="confirm_add_moderator")
+            button(
+                "⏳ PENDING REPORTS",
+                callback="pending_reports",
+                style="primary"
+            )
         ],
         [
-            red("✖ CANCEL", callback_data="cancel")
+            button(
+                "✅ APPROVED REPORTS",
+                callback="approved_reports",
+                style="success"
+            )
+        ],
+        [
+            button(
+                "❌ REJECTED REPORTS",
+                callback="rejected_reports",
+                style="danger"
+            )
+        ],
+        [
+            button(
+                "⬅ ADMIN PANEL",
+                callback="admin_panel",
+                style="primary"
+            )
+        ]
+    ])
+
+
+def report_review_keyboard(report_id):
+
+    return markup([
+        [
+            button(
+                "✅ APPROVE",
+                callback=f"approve_report_{report_id}",
+                style="success"
+            ),
+            button(
+                "❌ REJECT",
+                callback=f"reject_report_{report_id}",
+                style="danger"
+            )
+        ],
+        [
+            button(
+                "📄 VIEW DETAILS",
+                callback=f"view_report_{report_id}",
+                style="primary"
+            )
+        ],
+        [
+            button(
+                "⬅ REPORT LIST",
+                callback="pending_reports",
+                style="primary"
+            )
+        ]
+    ])
+
+
+# ==========================================
+# ADMIN REPORT NOTIFICATION
+# ==========================================
+
+def admin_report_notification_keyboard(report):
+
+    report_id = report["report_id"]
+    proof_link = report.get("proof_link")
+
+    rows = [
+        [
+            button(
+                "✅ APPROVE REPORT",
+                callback=f"approve_report_{report_id}",
+                style="success"
+            )
+        ],
+        [
+            button(
+                "❌ REJECT REPORT",
+                callback=f"reject_report_{report_id}",
+                style="danger"
+            )
+        ],
+        [
+            button(
+                "📄 VIEW FULL DETAILS",
+                callback=f"view_report_{report_id}",
+                style="primary"
+            )
+        ],
+        [
+            button(
+                "👤 VIEW REPORTER",
+                callback=f"view_reporter_{report_id}",
+                style="primary"
+            )
+        ]
+    ]
+
+    if proof_link and proof_link.startswith(("https://", "http://")):
+
+        rows.append([
+            button(
+                "📎 VIEW PROOF",
+                url=proof_link
+            )
+        ])
+
+    return markup(rows)
+
+
+# ==========================================
+# APPEAL MANAGEMENT
+# ==========================================
+
+def appeal_management_keyboard():
+
+    return markup([
+        [
+            button(
+                "⏳ PENDING APPEALS",
+                callback="pending_appeals",
+                style="primary"
+            )
+        ],
+        [
+            button(
+                "⬅ ADMIN PANEL",
+                callback="admin_panel",
+                style="primary"
+            )
+        ]
+    ])
+
+
+# ==========================================
+# MODERATOR MANAGEMENT
+# ==========================================
+
+def admin_management_keyboard():
+
+    return markup([
+        [
+            button(
+                "➕ ADD MODERATOR",
+                callback="add_moderator",
+                style="success"
+            )
+        ],
+        [
+            button(
+                "➖ REMOVE MODERATOR",
+                callback="remove_moderator",
+                style="danger"
+            )
+        ],
+        [
+            button(
+                "👥 MODERATOR LIST",
+                callback="moderator_list",
+                style="primary"
+            )
+        ],
+        [
+            button(
+                "🛡 SUPER ADMIN LIST",
+                callback="super_admin_list",
+                style="primary"
+            )
+        ],
+        [
+            button(
+                "⬅ ADMIN PANEL",
+                callback="admin_panel",
+                style="primary"
+            )
         ]
     ])
 
@@ -317,194 +673,242 @@ def remove_moderator_keyboard(moderators):
 
         user_id = moderator.get("user_id")
 
-        if user_id:
-            rows.append([
-                red(
-                    f"➖ {moderator.get('first_name') or user_id}",
-                    callback_data=f"select_remove_moderator_{user_id}"
-                )
-            ])
+        if user_id is None:
+            continue
+
+        rows.append([
+            button(
+                f"➖ {user_id}",
+                callback=f"select_remove_moderator_{user_id}",
+                style="danger"
+            )
+        ])
 
     rows.append([
-        blue("⬅ BACK", callback_data="admin_management")
+        button(
+            "⬅ MODERATOR MANAGEMENT",
+            callback="admin_management",
+            style="primary"
+        )
     ])
 
-    return InlineKeyboardMarkup(rows)
+    return markup(rows)
 
 
 # ==========================================
-# DASHBOARD
+# MODERATOR CONFIRMATION
 # ==========================================
 
-def dashboard_keyboard():
+def moderator_confirmation_keyboard():
 
-    return InlineKeyboardMarkup([
+    return markup([
         [
-            blue("🔄 REFRESH", callback_data="admin_dashboard")
+            button(
+                "✅ CONFIRM ADD",
+                callback="confirm_add_moderator",
+                style="success"
+            )
         ],
         [
-            blue("⬅ ADMIN PANEL", callback_data="admin_panel")
+            button(
+                "✖ CANCEL",
+                callback="cancel_add_moderator",
+                style="danger"
+            )
         ]
     ])
 
 
 # ==========================================
-# REPORT MANAGEMENT
-# ==========================================
-
-def report_management_keyboard():
-
-    return InlineKeyboardMarkup([
-        [
-            blue("⏳ PENDING REPORTS", callback_data="pending_reports")
-        ],
-        [
-            green("✅ APPROVED REPORTS", callback_data="approved_reports")
-        ],
-        [
-            red("❌ REJECTED REPORTS", callback_data="rejected_reports")
-        ],
-        [
-            blue("⬅ ADMIN PANEL", callback_data="admin_panel")
-        ]
-    ])
-
-
-# ==========================================
-# BACKUP KEYBOARD
+# BACKUP & RESTORE
 # ==========================================
 
 def backup_keyboard():
 
-    return InlineKeyboardMarkup([
+    return markup([
         [
-            green("💾 CREATE BACKUP", callback_data="create_backup")
+            button(
+                "💾 CREATE BACKUP",
+                callback="create_backup",
+                style="success"
+            )
         ],
         [
-            blue("📤 RESTORE BACKUP", callback_data="restore_backup")
+            button(
+                "♻️ RESTORE BACKUP",
+                callback="restore_backup",
+                style="primary"
+            )
         ],
         [
-            blue("⬅ ADMIN PANEL", callback_data="admin_panel")
+            button(
+                "⬅ ADMIN PANEL",
+                callback="admin_panel",
+                style="primary"
+            )
         ]
     ])
 
 
-def confirmation_keyboard():
+def backup_restore_confirmation_keyboard():
 
-    return InlineKeyboardMarkup([
+    return markup([
         [
-            green("✅ CONFIRM", callback_data="confirm")
+            button(
+                "✅ CONFIRM RESTORE",
+                callback="confirm_restore_backup",
+                style="success"
+            )
         ],
         [
-            red("✖ CANCEL", callback_data="cancel")
+            button(
+                "✖ CANCEL",
+                callback="cancel_restore_backup",
+                style="danger"
+            )
         ]
     ])
 
 
 # ==========================================
-# BROADCAST KEYBOARD
+# BROADCAST
 # ==========================================
 
 def broadcast_keyboard():
 
-    return InlineKeyboardMarkup([
+    return markup([
         [
-            blue("👤 BROADCAST TO USERS", callback_data="broadcast_users")
+            button(
+                "📢 START BROADCAST",
+                callback="start_broadcast",
+                style="success"
+            )
         ],
         [
-            blue("👥 BROADCAST TO GROUPS", callback_data="broadcast_groups")
-        ],
-        [
-            red("✖ CANCEL", callback_data="cancel")
+            button(
+                "⬅ ADMIN PANEL",
+                callback="admin_panel",
+                style="primary"
+            )
         ]
     ])
 
 
 def broadcast_confirmation_keyboard():
 
-    return InlineKeyboardMarkup([
+    return markup([
         [
-            green("🚀 START BROADCAST", callback_data="confirm_broadcast")
-        ],
-        [
-            red("✖ CANCEL", callback_data="cancel_broadcast")
-        ]
-    ])
-
-
-# ==========================================
-# ADD TO GROUP
-# ==========================================
-
-def add_to_group_keyboard():
-
-    return InlineKeyboardMarkup([
-        [
-            blue(
-                "➕ ADD BOT TO GROUP",
-                url=f"https://t.me/{config.BOT_USERNAME}?startgroup=true"
+            button(
+                "✅ CONFIRM BROADCAST",
+                callback="confirm_broadcast",
+                style="success"
             )
         ],
         [
-            blue("⬅ BACK TO MENU", callback_data="back_to_menu")
+            button(
+                "✖ CANCEL",
+                callback="cancel_broadcast",
+                style="danger"
+            )
         ]
     ])
 
 
 # ==========================================
-# SEARCH KEYBOARD
+# BANNER MANAGEMENT
 # ==========================================
 
-def search_keyboard():
+def banner_management_keyboard():
 
-    return InlineKeyboardMarkup([
+    return markup([
         [
-            red("✖ CANCEL SEARCH", callback_data="cancel")
-        ]
-    ])
-
-
-# ==========================================
-# BACK BUTTON
-# ==========================================
-
-def back_keyboard(callback_data="back_to_menu"):
-
-    return InlineKeyboardMarkup([
+            button(
+                "🖼 SET WELCOME BANNER",
+                callback="set_welcome_banner",
+                style="primary"
+            )
+        ],
         [
-            blue("⬅ BACK", callback_data=callback_data)
+            button(
+                "🖼 SET EXPOSURE BANNER",
+                callback="set_exposure_banner",
+                style="primary"
+            )
+        ],
+        [
+            button(
+                "🖼 SET APPEAL CLEARED BANNER",
+                callback="set_appeal_banner",
+                style="primary"
+            )
+        ],
+        [
+            button(
+                "🗑 REMOVE WELCOME BANNER",
+                callback="remove_welcome_banner",
+                style="danger"
+            )
+        ],
+        [
+            button(
+                "⬅ ADMIN PANEL",
+                callback="admin_panel",
+                style="primary"
+            )
         ]
     ])
 
 
 # ==========================================
-# CLOSE BUTTON
+# GROUP MANAGEMENT
+# ==========================================
+
+def group_management_keyboard():
+
+    return markup([
+        [
+            button(
+                "➕ ADD GROUP",
+                callback="add_group",
+                style="success"
+            )
+        ],
+        [
+            button(
+                "➖ REMOVE GROUP",
+                callback="remove_group",
+                style="danger"
+            )
+        ],
+        [
+            button(
+                "👥 GROUP LIST",
+                callback="group_list",
+                style="primary"
+            )
+        ],
+        [
+            button(
+                "⬅ ADMIN PANEL",
+                callback="admin_panel",
+                style="primary"
+            )
+        ]
+    ])
+
+
+# ==========================================
+# CLOSE
 # ==========================================
 
 def close_keyboard():
 
-    return InlineKeyboardMarkup([
+    return markup([
         [
-            red("✖ CLOSE", callback_data="close")
+            button(
+                "✖ CLOSE",
+                callback="close_admin",
+                style="danger"
+            )
         ]
     ])
-
-
-# ==========================================
-# ALIAS FUNCTIONS
-# ==========================================
-
-def get_main_menu():
-    return main_menu_keyboard()
-
-
-def admin_keyboard():
-    return admin_panel_keyboard()
-
-
-def get_admin_keyboard():
-    return admin_panel_keyboard()
-
-
-def get_force_join_keyboard():
-    return force_join_keyboard()
