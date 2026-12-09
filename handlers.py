@@ -551,8 +551,8 @@ async def show_report_confirmation(update, context):
 async def submit_report(update, context):
 
     query = update.callback_query
-    await query.answer()
 
+    # Answer the callback exactly once, including the expired-session case.
     if get_state(context) != "confirm":
         await query.answer(
             "Report session expired. Start again.",
@@ -560,10 +560,10 @@ async def submit_report(update, context):
         )
         return
 
+    await query.answer()
     data = context.user_data.get("report_data", {})
 
     try:
-
         report_id = database.create_report(
             reporter_id=query.from_user.id,
             scammer_chat_id=data.get("scammer_chat_id"),
@@ -576,50 +576,103 @@ async def submit_report(update, context):
         )
 
         report = database.get_report(report_id)
-
-        if report:
-
-            log_text = (
-                "🆕 <b>New Report Submitted</b>\n\n"
-                f"<b>Report ID:</b> {escape(report_id)}\n"
-                f"<b>Reporter:</b> {escape(query.from_user.first_name)}\n"
-                f"<b>Reporter ID:</b> <code>{query.from_user.id}</code>\n"
-                f"<b>Username:</b> @{escape(data.get('scammer_username'))}\n"
-                f"<b>Chat ID:</b> <code>{escape(data.get('scammer_chat_id'))}</code>\n"
-                f"<b>Display Name:</b> {escape(data.get('scammer_name'))}\n"
-                f"<b>Amount:</b> {escape(data.get('amount'))} "
-                f"{escape(data.get('currency'))}\n"
-                f"<b>Description:</b>\n{escape(data.get('description'))}\n\n"
-                "<b>Status:</b> Pending Approval"
+        if not report:
+            raise RuntimeError(
+                f"Report {report_id} was created but could not be fetched."
             )
 
-            try:
-                await context.bot.send_message(
-                    chat_id=config.ADMIN_LOG_CHANNEL_ID,
-                    text=log_text,
-                    reply_markup=keyboards.admin_report_notification_keyboard(report),
-                    parse_mode=ParseMode.HTML,
-                    disable_web_page_preview=True
-                )
-            except TelegramError:
-                logger.exception("Admin log notification failed")
+        username = data.get("scammer_username") or "Not provided"
+        log_text = (
+            "🆕 <b>NEW REPORT SUBMITTED</b>\n\n"
+            f"<b>Report ID:</b> <code>{escape(report_id)}</code>\n"
+            f"<b>Reporter:</b> {escape(query.from_user.full_name)}\n"
+            f"<b>Reporter ID:</b> <code>{query.from_user.id}</code>\n\n"
+            f"<b>Reported Username:</b> {escape(username)}\n"
+            f"<b>Reported Chat ID:</b> <code>{escape(data.get('scammer_chat_id'))}</code>\n"
+            f"<b>Display Name:</b> {escape(data.get('scammer_name'))}\n"
+            f"<b>Amount:</b> {escape(data.get('amount'))} {escape(data.get('currency'))}\n\n"
+            f"<b>Description:</b>\n{escape(data.get('description'))}\n\n"
+            f"<b>Proof Link:</b> {escape(data.get('proof_link'))}\n\n"
+            "<b>Status:</b> ⏳ Pending Approval"
+        )
+
+        notification_sent = False
+        delivery_errors = []
+
+        # First try the configured admin log channel.
+        try:
+            await context.bot.send_message(
+                chat_id=config.ADMIN_LOG_CHANNEL_ID,
+                text=log_text,
+                reply_markup=keyboards.admin_report_notification_keyboard(report),
+                parse_mode=ParseMode.HTML,
+                disable_web_page_preview=True
+            )
+            notification_sent = True
+            logger.info(
+                "Report notification %s sent to admin log channel %s",
+                report_id, config.ADMIN_LOG_CHANNEL_ID
+            )
+        except TelegramError as exc:
+            delivery_errors.append(f"Admin log channel: {exc}")
+            logger.exception(
+                "Failed to send report %s to admin log channel %s",
+                report_id, config.ADMIN_LOG_CHANNEL_ID
+            )
+
+        # If the log channel rejects the message (wrong ID / bot lacks access),
+        # send the same actionable notification directly to configured super admins.
+        if not notification_sent:
+            for admin_id in getattr(config, "SUPER_ADMIN_IDS", []):
+                try:
+                    await context.bot.send_message(
+                        chat_id=admin_id,
+                        text=log_text,
+                        reply_markup=keyboards.admin_report_notification_keyboard(report),
+                        parse_mode=ParseMode.HTML,
+                        disable_web_page_preview=True
+                    )
+                    notification_sent = True
+                    logger.info(
+                        "Report notification %s sent directly to super admin %s",
+                        report_id, admin_id
+                    )
+                except TelegramError as exc:
+                    delivery_errors.append(f"Super admin {admin_id}: {exc}")
+                    logger.exception(
+                        "Failed to send report %s notification to super admin %s",
+                        report_id, admin_id
+                    )
 
         context.user_data.clear()
 
-        await edit_or_reply(
-            query,
-            "✅ <b>Report Submitted Successfully!</b>\n\n"
-            f"Report ID: <code>{escape(report_id)}</code>\n"
-            "Status: Pending Approval",
-            back_keyboard()
-        )
+        if notification_sent:
+            confirmation = (
+                "✅ <b>Report Submitted Successfully!</b>\n\n"
+                f"Report ID: <code>{escape(report_id)}</code>\n"
+                "Status: Pending Approval"
+            )
+        else:
+            # The report is already safely stored. Do not pretend that admin
+            # notification succeeded; logs contain the Telegram delivery error.
+            logger.error(
+                "Report %s saved, but no admin notification destination accepted it. Errors: %s",
+                report_id, " | ".join(delivery_errors)
+            )
+            confirmation = (
+                "⚠️ <b>Report Saved, Notification Delayed</b>\n\n"
+                f"Report ID: <code>{escape(report_id)}</code>\n"
+                "Your report is saved as Pending Approval, but the admin notification "
+                "could not be delivered right now. Please contact the bot support team."
+            )
+
+        await edit_or_reply(query, confirmation, back_keyboard())
 
     except Exception:
         logger.exception("Report submission failed")
-
-        await query.answer(
-            "Report submit nahi ho payi. Please try again.",
-            show_alert=True
+        await query.message.reply_text(
+            "Report submit nahi ho payi. Please try again later.",
+            reply_markup=back_keyboard()
         )
 
 
