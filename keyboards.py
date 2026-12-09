@@ -353,15 +353,25 @@ def search_keyboard():
 # ==========================================
 
 def add_to_group_keyboard():
-
+    """Let a user add this bot to any group where they can add bots."""
     import config
+
+    bot_username = getattr(config, "BOT_USERNAME", "sfmafiabot").lstrip("@")
+    add_to_group_url = f"https://t.me/{bot_username}?startgroup=true"
 
     return markup([
         [
             button(
-                "👥 OPEN MAIN GROUP",
-                url=config.MAIN_GROUP_LINK,
+                "🟢 ADD BOT TO YOUR GROUP",
+                url=add_to_group_url,
                 style="success"
+            )
+        ],
+        [
+            button(
+                "👥 OPEN OFFICIAL COMMUNITY",
+                url=config.MAIN_GROUP_LINK,
+                style="primary"
             )
         ],
         back_button()
