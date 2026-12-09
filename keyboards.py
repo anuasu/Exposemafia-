@@ -3,6 +3,7 @@
 # ==========================================
 
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup
+import config
 
 
 # ==========================================
@@ -10,23 +11,21 @@ from telegram import InlineKeyboardButton, InlineKeyboardMarkup
 # ==========================================
 
 def button(text, callback=None, url=None, style=None):
-
-    kwargs = {}
+    """
+    Telegram button helper.
+    'style' is accepted for compatibility but not passed to
+    InlineKeyboardButton because unsupported styles can cause errors.
+    """
+    if url:
+        return InlineKeyboardButton(text, url=url)
 
     if callback:
-        kwargs["callback_data"] = callback
+        return InlineKeyboardButton(text, callback_data=callback)
 
-    if url:
-        kwargs["url"] = url
-
-    if style:
-        kwargs["style"] = style
-
-    return InlineKeyboardButton(text, **kwargs)
+    return InlineKeyboardButton(text, callback_data="noop")
 
 
 def markup(rows):
-
     return InlineKeyboardMarkup(rows)
 
 
@@ -35,26 +34,11 @@ def markup(rows):
 # ==========================================
 
 def force_join_keyboard():
-
-    import config
-
     return markup([
-        [
-            button("📢 Main Channel", url=config.MAIN_CHANNEL_LINK)
-        ],
-        [
-            button("🛡 Expose Mafia", url=config.EXPOSE_CHANNEL_LINK)
-        ],
-        [
-            button("👥 Main Group", url=config.MAIN_GROUP_LINK)
-        ],
-        [
-            button(
-                "✅ CHECK MEMBERSHIP",
-                callback="check_join",
-                style="success"
-            )
-        ]
+        [button("📢 MAIN CHANNEL", url=config.MAIN_CHANNEL_LINK)],
+        [button("🛡 EXPOSE MAFIA", url=config.EXPOSE_CHANNEL_LINK)],
+        [button("👥 MAIN GROUP", url=config.MAIN_GROUP_LINK)],
+        [button("✅ CHECK MEMBERSHIP", callback="check_join")]
     ])
 
 
@@ -67,46 +51,29 @@ get_force_join_keyboard = force_join_keyboard
 
 def main_menu_keyboard():
 
-    import config
+    bot_username = getattr(config, "BOT_USERNAME", "sfmafiabot")
+    bot_username = bot_username.lstrip("@")
+
+    add_group_url = (
+        f"https://t.me/{bot_username}?startgroup=true"
+    )
 
     return markup([
         [
-            button(
-                "📝 CREATE REPORT",
-                callback="create_report",
-                style="primary"
-            )
+            button("📊 STATISTICS", callback="public_statistics")
         ],
         [
-            button(
-                "⚖️ APPEAL",
-                callback="appeal_menu",
-                style="primary"
-            )
+            button("📝 CREATE REPORT", callback="create_report")
         ],
         [
-            button(
-                "🔎 SEARCH USER",
-                callback="search_scammer",
-                style="primary"
-            )
+            button("⚖️ APPEAL", callback="appeal_menu"),
+            button("🔎 SEARCH USERNAME", callback="search_scammer")
         ],
         [
-            button(
-                "🤝 OFFICIAL MM",
-                url=config.OFFICIAL_MM_LINK
-            ),
-            button(
-                "👥 ADD GROUP",
-                callback="add_to_group"
-            )
+            button("➕ ADD BOT IN YOUR GROUP", url=add_group_url)
         ],
         [
-            button(
-                "📊 STATISTICS",
-                callback="public_statistics",
-                style="success"
-            )
+            button("🛡 OFFICIAL MM", url=config.OFFICIAL_MM_LINK)
         ]
     ])
 
@@ -119,44 +86,29 @@ get_main_menu = main_menu_keyboard
 # ==========================================
 
 def back_button(callback="back_to_menu"):
-
     return [
-        button(
-            "⬅ BACK",
-            callback=callback,
-            style="primary"
-        )
+        button("⬅️ BACK", callback=callback)
     ]
 
 
 def cancel_keyboard():
-
     return markup([
-        [
-            button(
-                "✖ CANCEL",
-                callback="cancel",
-                style="danger"
-            )
-        ]
+        [button("✖️ CANCEL", callback="cancel")]
     ])
 
 
 def back_cancel_keyboard(back_callback="back_to_menu"):
-
     return markup([
         [
-            button(
-                "⬅ BACK",
-                callback=back_callback,
-                style="primary"
-            ),
-            button(
-                "✖ CANCEL",
-                callback="cancel",
-                style="danger"
-            )
+            button("⬅️ BACK", callback=back_callback),
+            button("✖️ CANCEL", callback="cancel")
         ]
+    ])
+
+
+def close_keyboard():
+    return markup([
+        [button("✖️ CLOSE", callback="close_admin")]
     ])
 
 
@@ -165,15 +117,8 @@ def back_cancel_keyboard(back_callback="back_to_menu"):
 # ==========================================
 
 def public_statistics_keyboard():
-
     return markup([
-        [
-            button(
-                "🔄 REFRESH",
-                callback="public_statistics",
-                style="success"
-            )
-        ],
+        [button("🔄 REFRESH STATISTICS", callback="public_statistics")],
         back_button()
     ])
 
@@ -183,74 +128,41 @@ def public_statistics_keyboard():
 # ==========================================
 
 def report_skip_keyboard():
-
     return markup([
-        [
-            button(
-                "⏭ SKIP",
-                callback="skip_report_field",
-                style="primary"
-            )
-        ],
-        [
-            button(
-                "✖ CANCEL",
-                callback="cancel",
-                style="danger"
-            )
-        ]
+        [button("⏭ SKIP THIS STEP", callback="skip_field")],
+        [button("✖️ CANCEL REPORT", callback="cancel")]
     ])
 
 
 def currency_keyboard():
-
     currencies = [
         ["INR", "USD"],
-        ["USDT", "BTC"],
-        ["ETH", "OTHER"]
+        ["USDT", "EUR"],
+        ["GBP"]
     ]
 
     rows = []
 
-    for row in currencies:
-
+    for currency_row in currencies:
         rows.append([
             button(
                 currency,
-                callback=f"currency_{currency}",
-                style="primary"
+                callback=f"currency_{currency}"
             )
-            for currency in row
+            for currency in currency_row
         ])
 
     rows.append([
-        button(
-            "✖ CANCEL",
-            callback="cancel",
-            style="danger"
-        )
+        button("✖️ CANCEL", callback="cancel")
     ])
 
     return markup(rows)
 
 
 def report_confirmation_keyboard():
-
     return markup([
-        [
-            button(
-                "✅ SUBMIT REPORT",
-                callback="submit_report",
-                style="success"
-            )
-        ],
-        [
-            button(
-                "✖ CANCEL",
-                callback="cancel",
-                style="danger"
-            )
-        ]
+        [button("✅ SUBMIT REPORT", callback="submit_report")],
+        [button("✖️ CANCEL", callback="cancel")]
     ])
 
 
@@ -259,11 +171,9 @@ def report_confirmation_keyboard():
 # ==========================================
 
 def appeal_list_keyboard(reports):
-
     rows = []
 
     for report in reports:
-
         report_id = report.get("report_id")
 
         if not report_id:
@@ -272,8 +182,7 @@ def appeal_list_keyboard(reports):
         rows.append([
             button(
                 f"📄 {report_id}",
-                callback=f"appeal_{report_id}",
-                style="primary"
+                callback=f"appeal_{report_id}"
             )
         ])
 
@@ -283,47 +192,30 @@ def appeal_list_keyboard(reports):
 
 
 def appeal_confirmation_keyboard():
-
     return markup([
-        [
-            button(
-                "✅ SUBMIT APPEAL",
-                callback="submit_appeal",
-                style="success"
-            )
-        ],
-        [
-            button(
-                "✖ CANCEL",
-                callback="cancel",
-                style="danger"
-            )
-        ]
+        [button("✅ SUBMIT APPEAL", callback="submit_appeal")],
+        [button("✖️ CANCEL", callback="cancel")]
     ])
 
 
 def appeal_review_keyboard(appeal_id):
-
     return markup([
         [
             button(
                 "✅ APPROVE APPEAL",
-                callback=f"approve_appeal_{appeal_id}",
-                style="success"
+                callback=f"approve_appeal_{appeal_id}"
             )
         ],
         [
             button(
                 "❌ REJECT APPEAL",
-                callback=f"reject_appeal_{appeal_id}",
-                style="danger"
+                callback=f"reject_appeal_{appeal_id}"
             )
         ],
         [
             button(
-                "📄 VIEW REPORT",
-                callback=f"view_appeal_report_{appeal_id}",
-                style="primary"
+                "📄 VIEW RELATED REPORT",
+                callback=f"view_appeal_report_{appeal_id}"
             )
         ]
     ])
@@ -334,31 +226,29 @@ def appeal_review_keyboard(appeal_id):
 # ==========================================
 
 def search_keyboard():
-
     return markup([
-        [
-            button(
-                "⬅ MAIN MENU",
-                callback="back_to_menu",
-                style="primary"
-            )
-        ]
+        [button("⬅️ MAIN MENU", callback="back_to_menu")]
     ])
 
 
 # ==========================================
-# ADD GROUP
+# ADD BOT TO GROUP
 # ==========================================
 
 def add_to_group_keyboard():
 
-    import config
+    bot_username = getattr(config, "BOT_USERNAME", "sfmafiabot")
+    bot_username = bot_username.lstrip("@")
+
+    add_group_url = (
+        f"https://t.me/{bot_username}?startgroup=true"
+    )
 
     return markup([
         [
             button(
-                "👥 OPEN MAIN GROUP",
-                url=config.MAIN_GROUP_LINK
+                "➕ ADD EXPOSE MAFIA BOT",
+                url=add_group_url
             )
         ],
         back_button()
@@ -372,75 +262,22 @@ def add_to_group_keyboard():
 def admin_panel_keyboard(super_admin=True):
 
     rows = [
-        [
-            button(
-                "📊 DASHBOARD",
-                callback="admin_dashboard",
-                style="primary"
-            )
-        ],
-        [
-            button(
-                "📋 REPORT MANAGEMENT",
-                callback="report_management",
-                style="primary"
-            )
-        ],
-        [
-            button(
-                "⚖️ APPEAL MANAGEMENT",
-                callback="appeal_management",
-                style="primary"
-            )
-        ],
-        [
-            button(
-                "📢 BROADCAST",
-                callback="broadcast_menu",
-                style="primary"
-            )
-        ]
+        [button("📊 DASHBOARD", callback="dashboard")],
+        [button("📋 REPORT MANAGEMENT", callback="report_management")],
+        [button("⚖️ APPEAL MANAGEMENT", callback="appeal_management")],
+        [button("📢 BROADCAST", callback="broadcast_menu")]
     ]
 
     if super_admin:
-
         rows.extend([
-            [
-                button(
-                    "🛡 MODERATOR MANAGEMENT",
-                    callback="admin_management",
-                    style="primary"
-                )
-            ],
-            [
-                button(
-                    "🖼 BANNER MANAGEMENT",
-                    callback="banner_management",
-                    style="primary"
-                )
-            ],
-            [
-                button(
-                    "👥 GROUP MANAGEMENT",
-                    callback="group_management",
-                    style="primary"
-                )
-            ],
-            [
-                button(
-                    "💾 BACKUP & RESTORE",
-                    callback="backup_menu",
-                    style="primary"
-                )
-            ]
+            [button("🛡 MODERATOR MANAGEMENT", callback="admin_management")],
+            [button("🖼 BANNER MANAGEMENT", callback="banner_management")],
+            [button("👥 GROUP MANAGEMENT", callback="group_management")],
+            [button("💾 BACKUP & RESTORE", callback="backup_menu")]
         ])
 
     rows.append([
-        button(
-            "✖ CLOSE PANEL",
-            callback="close_admin",
-            style="danger"
-        )
+        button("✖️ CLOSE PANEL", callback="close_admin")
     ])
 
     return markup(rows)
@@ -455,22 +292,9 @@ get_admin_keyboard = admin_panel_keyboard
 # ==========================================
 
 def dashboard_keyboard():
-
     return markup([
-        [
-            button(
-                "🔄 REFRESH",
-                callback="admin_dashboard",
-                style="success"
-            )
-        ],
-        [
-            button(
-                "⬅ ADMIN PANEL",
-                callback="admin_panel",
-                style="primary"
-            )
-        ]
+        [button("🔄 REFRESH", callback="dashboard")],
+        [button("⬅️ ADMIN PANEL", callback="admin_panel")]
     ])
 
 
@@ -479,118 +303,64 @@ def dashboard_keyboard():
 # ==========================================
 
 def report_management_keyboard():
-
     return markup([
-        [
-            button(
-                "⏳ PENDING REPORTS",
-                callback="pending_reports",
-                style="primary"
-            )
-        ],
-        [
-            button(
-                "✅ APPROVED REPORTS",
-                callback="approved_reports",
-                style="success"
-            )
-        ],
-        [
-            button(
-                "❌ REJECTED REPORTS",
-                callback="rejected_reports",
-                style="danger"
-            )
-        ],
-        [
-            button(
-                "⬅ ADMIN PANEL",
-                callback="admin_panel",
-                style="primary"
-            )
-        ]
+        [button("⏳ PENDING REPORTS", callback="pending_reports")],
+        [button("✅ APPROVED REPORTS", callback="approved_reports")],
+        [button("❌ REJECTED REPORTS", callback="rejected_reports")],
+        [button("⬅️ ADMIN PANEL", callback="admin_panel")]
     ])
 
 
 def report_review_keyboard(report_id):
-
     return markup([
         [
-            button(
-                "✅ APPROVE",
-                callback=f"approve_report_{report_id}",
-                style="success"
-            ),
-            button(
-                "❌ REJECT",
-                callback=f"reject_report_{report_id}",
-                style="danger"
-            )
+            button("✅ APPROVE", callback=f"approve_report_{report_id}"),
+            button("❌ REJECT", callback=f"reject_report_{report_id}")
         ],
         [
-            button(
-                "📄 VIEW DETAILS",
-                callback=f"view_report_{report_id}",
-                style="primary"
-            )
+            button("📄 VIEW DETAILS", callback=f"view_report_{report_id}")
         ],
         [
-            button(
-                "⬅ REPORT LIST",
-                callback="pending_reports",
-                style="primary"
-            )
+            button("⬅️ REPORT LIST", callback="pending_reports")
         ]
     ])
 
 
-# ==========================================
-# ADMIN REPORT NOTIFICATION
-# ==========================================
-
 def admin_report_notification_keyboard(report):
 
-    report_id = report["report_id"]
+    report_id = report.get("report_id")
     proof_link = report.get("proof_link")
 
     rows = [
         [
             button(
                 "✅ APPROVE REPORT",
-                callback=f"approve_report_{report_id}",
-                style="success"
+                callback=f"approve_report_{report_id}"
             )
         ],
         [
             button(
                 "❌ REJECT REPORT",
-                callback=f"reject_report_{report_id}",
-                style="danger"
+                callback=f"reject_report_{report_id}"
             )
         ],
         [
             button(
                 "📄 VIEW FULL DETAILS",
-                callback=f"view_report_{report_id}",
-                style="primary"
+                callback=f"view_report_{report_id}"
             )
         ],
         [
             button(
                 "👤 VIEW REPORTER",
-                callback=f"view_reporter_{report_id}",
-                style="primary"
+                callback=f"view_reporter_{report_id}"
             )
         ]
     ]
 
     if proof_link and proof_link.startswith(("https://", "http://")):
-
         rows.append([
-            button(
-                "📎 VIEW PROOF",
-                url=proof_link
-            )
+            button("📎 VIEW PROOF", url=proof_link)
         ])
 
     return markup(rows)
@@ -601,22 +371,9 @@ def admin_report_notification_keyboard(report):
 # ==========================================
 
 def appeal_management_keyboard():
-
     return markup([
-        [
-            button(
-                "⏳ PENDING APPEALS",
-                callback="pending_appeals",
-                style="primary"
-            )
-        ],
-        [
-            button(
-                "⬅ ADMIN PANEL",
-                callback="admin_panel",
-                style="primary"
-            )
-        ]
+        [button("⏳ PENDING APPEALS", callback="pending_appeals")],
+        [button("⬅️ ADMIN PANEL", callback="admin_panel")]
     ])
 
 
@@ -625,43 +382,12 @@ def appeal_management_keyboard():
 # ==========================================
 
 def admin_management_keyboard():
-
     return markup([
-        [
-            button(
-                "➕ ADD MODERATOR",
-                callback="add_moderator",
-                style="success"
-            )
-        ],
-        [
-            button(
-                "➖ REMOVE MODERATOR",
-                callback="remove_moderator",
-                style="danger"
-            )
-        ],
-        [
-            button(
-                "👥 MODERATOR LIST",
-                callback="moderator_list",
-                style="primary"
-            )
-        ],
-        [
-            button(
-                "🛡 SUPER ADMIN LIST",
-                callback="super_admin_list",
-                style="primary"
-            )
-        ],
-        [
-            button(
-                "⬅ ADMIN PANEL",
-                callback="admin_panel",
-                style="primary"
-            )
-        ]
+        [button("➕ ADD MODERATOR", callback="add_moderator")],
+        [button("➖ REMOVE MODERATOR", callback="remove_moderator")],
+        [button("👥 MODERATOR LIST", callback="moderator_list")],
+        [button("🛡 SUPER ADMIN LIST", callback="super_admin_list")],
+        [button("⬅️ ADMIN PANEL", callback="admin_panel")]
     ])
 
 
@@ -670,7 +396,6 @@ def remove_moderator_keyboard(moderators):
     rows = []
 
     for moderator in moderators:
-
         user_id = moderator.get("user_id")
 
         if user_id is None:
@@ -679,43 +404,21 @@ def remove_moderator_keyboard(moderators):
         rows.append([
             button(
                 f"➖ {user_id}",
-                callback=f"select_remove_moderator_{user_id}",
-                style="danger"
+                callback=f"remove_mod_{user_id}"
             )
         ])
 
     rows.append([
-        button(
-            "⬅ MODERATOR MANAGEMENT",
-            callback="admin_management",
-            style="primary"
-        )
+        button("⬅️ MODERATOR MANAGEMENT", callback="admin_management")
     ])
 
     return markup(rows)
 
 
-# ==========================================
-# MODERATOR CONFIRMATION
-# ==========================================
-
 def moderator_confirmation_keyboard():
-
     return markup([
-        [
-            button(
-                "✅ CONFIRM ADD",
-                callback="confirm_add_moderator",
-                style="success"
-            )
-        ],
-        [
-            button(
-                "✖ CANCEL",
-                callback="cancel_add_moderator",
-                style="danger"
-            )
-        ]
+        [button("✅ CONFIRM ADD", callback="confirm_add_moderator")],
+        [button("✖️ CANCEL", callback="cancel_admin_action")]
     ])
 
 
@@ -724,49 +427,17 @@ def moderator_confirmation_keyboard():
 # ==========================================
 
 def backup_keyboard():
-
     return markup([
-        [
-            button(
-                "💾 CREATE BACKUP",
-                callback="create_backup",
-                style="success"
-            )
-        ],
-        [
-            button(
-                "♻️ RESTORE BACKUP",
-                callback="restore_backup",
-                style="primary"
-            )
-        ],
-        [
-            button(
-                "⬅ ADMIN PANEL",
-                callback="admin_panel",
-                style="primary"
-            )
-        ]
+        [button("💾 CREATE BACKUP", callback="create_backup")],
+        [button("♻️ RESTORE BACKUP", callback="restore_backup")],
+        [button("⬅️ ADMIN PANEL", callback="admin_panel")]
     ])
 
 
 def backup_restore_confirmation_keyboard():
-
     return markup([
-        [
-            button(
-                "✅ CONFIRM RESTORE",
-                callback="confirm_restore_backup",
-                style="success"
-            )
-        ],
-        [
-            button(
-                "✖ CANCEL",
-                callback="cancel_restore_backup",
-                style="danger"
-            )
-        ]
+        [button("✅ CONFIRM RESTORE", callback="confirm_restore")],
+        [button("✖️ CANCEL", callback="cancel_admin_action")]
     ])
 
 
@@ -775,42 +446,16 @@ def backup_restore_confirmation_keyboard():
 # ==========================================
 
 def broadcast_keyboard():
-
     return markup([
-        [
-            button(
-                "📢 START BROADCAST",
-                callback="start_broadcast",
-                style="success"
-            )
-        ],
-        [
-            button(
-                "⬅ ADMIN PANEL",
-                callback="admin_panel",
-                style="primary"
-            )
-        ]
+        [button("📢 START BROADCAST", callback="start_broadcast")],
+        [button("⬅️ ADMIN PANEL", callback="admin_panel")]
     ])
 
 
 def broadcast_confirmation_keyboard():
-
     return markup([
-        [
-            button(
-                "✅ CONFIRM BROADCAST",
-                callback="confirm_broadcast",
-                style="success"
-            )
-        ],
-        [
-            button(
-                "✖ CANCEL",
-                callback="cancel_broadcast",
-                style="danger"
-            )
-        ]
+        [button("✅ CONFIRM BROADCAST", callback="confirm_broadcast")],
+        [button("✖️ CANCEL", callback="cancel_admin_action")]
     ])
 
 
@@ -819,43 +464,12 @@ def broadcast_confirmation_keyboard():
 # ==========================================
 
 def banner_management_keyboard():
-
     return markup([
-        [
-            button(
-                "🖼 SET WELCOME BANNER",
-                callback="set_welcome_banner",
-                style="primary"
-            )
-        ],
-        [
-            button(
-                "🖼 SET EXPOSURE BANNER",
-                callback="set_exposure_banner",
-                style="primary"
-            )
-        ],
-        [
-            button(
-                "🖼 SET APPEAL CLEARED BANNER",
-                callback="set_appeal_banner",
-                style="primary"
-            )
-        ],
-        [
-            button(
-                "🗑 REMOVE WELCOME BANNER",
-                callback="remove_welcome_banner",
-                style="danger"
-            )
-        ],
-        [
-            button(
-                "⬅ ADMIN PANEL",
-                callback="admin_panel",
-                style="primary"
-            )
-        ]
+        [button("🖼 SET WELCOME BANNER", callback="set_welcome_banner")],
+        [button("🖼 SET EXPOSURE BANNER", callback="set_exposure_banner")],
+        [button("🖼 SET APPEAL CLEARED BANNER", callback="set_appeal_banner")],
+        [button("🗑 REMOVE WELCOME BANNER", callback="remove_welcome_banner")],
+        [button("⬅️ ADMIN PANEL", callback="admin_panel")]
     ])
 
 
@@ -864,51 +478,19 @@ def banner_management_keyboard():
 # ==========================================
 
 def group_management_keyboard():
-
     return markup([
-        [
-            button(
-                "➕ ADD GROUP",
-                callback="add_group",
-                style="success"
-            )
-        ],
-        [
-            button(
-                "➖ REMOVE GROUP",
-                callback="remove_group",
-                style="danger"
-            )
-        ],
-        [
-            button(
-                "👥 GROUP LIST",
-                callback="group_list",
-                style="primary"
-            )
-        ],
-        [
-            button(
-                "⬅ ADMIN PANEL",
-                callback="admin_panel",
-                style="primary"
-            )
-        ]
+        [button("➕ ADD GROUP", callback="add_group")],
+        [button("➖ REMOVE GROUP", callback="remove_group")],
+        [button("👥 GROUP LIST", callback="group_list")],
+        [button("⬅️ ADMIN PANEL", callback="admin_panel")]
     ])
 
 
 # ==========================================
-# CLOSE
+# ADMIN BACK
 # ==========================================
 
-def close_keyboard():
-
+def admin_back_keyboard():
     return markup([
-        [
-            button(
-                "✖ CLOSE",
-                callback="close_admin",
-                style="danger"
-            )
-        ]
+        [button("⬅️ ADMIN PANEL", callback="admin_panel")]
     ])
