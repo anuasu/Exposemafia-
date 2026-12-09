@@ -283,7 +283,6 @@ async def start(update, context):
 async def verify_membership(update, context):
 
     query = update.callback_query
-    await query.answer()
 
     joined = await check_membership(
         query.from_user.id,
@@ -291,12 +290,16 @@ async def verify_membership(update, context):
     )
 
     if not joined:
+        # Answer the callback only once; answering it earlier silently
+        # consumed the callback and prevented this alert from appearing.
         await query.answer(
-            "Please join all required channels and groups.",
+            "⚠️ You haven't joined all required channels/groups yet. "
+            "Please join them first, then tap CHECK MEMBERSHIP again.",
             show_alert=True
         )
         return
 
+    await query.answer("✅ Membership verified!")
     database.set_user_verified(query.from_user.id, True)
 
     await show_main_menu(update, context)
