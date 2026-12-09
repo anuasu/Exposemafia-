@@ -1,5 +1,4 @@
 # ==========================================
-
 # EXPOSE MAFIA - KEYBOARDS
 # ==========================================
 
@@ -41,13 +40,13 @@ def force_join_keyboard():
 
     return markup([
         [
-            button("📢 Main Channel", url=config.MAIN_CHANNEL_LINK, style="success")
+            button("📢 Main Channel", url=config.MAIN_CHANNEL_LINK, style="primary")
         ],
         [
             button("🛡 Expose Mafia", url=config.EXPOSE_CHANNEL_LINK, style="danger")
         ],
         [
-            button("👥 Main Group", url=config.MAIN_GROUP_LINK, style="primary")
+            button("👥 Main Group", url=config.MAIN_GROUP_LINK, style="success")
         ],
         [
             button(
@@ -583,10 +582,20 @@ def admin_report_notification_keyboard(report):
             button(
                 "👤 VIEW REPORTER",
                 callback=f"view_reporter_{report_id}",
-                style="primary"
+                style="success"
             )
         ]
     ]
+
+    scammer_chat_id = report.get("scammer_chat_id")
+    if scammer_chat_id:
+        rows.append([
+            button(
+                "🔎 VIEW SCAMMER ACCOUNT",
+                url=f"tg://openmessage?user_id={scammer_chat_id}",
+                style="primary"
+            )
+        ])
 
     if proof_link and proof_link.startswith(("https://", "http://")):
 
