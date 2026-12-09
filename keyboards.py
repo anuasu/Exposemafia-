@@ -41,13 +41,13 @@ def force_join_keyboard():
 
     return markup([
         [
-            button("📢 Main Channel", url=config.MAIN_CHANNEL_LINK, style="primary")
+            button("📢 Main Channel", url=config.MAIN_CHANNEL_LINK, style="success")
         ],
         [
             button("🛡 Expose Mafia", url=config.EXPOSE_CHANNEL_LINK, style="danger")
         ],
         [
-            button("👥 Main Group", url=config.MAIN_GROUP_LINK, style="success")
+            button("👥 Main Group", url=config.MAIN_GROUP_LINK, style="primary")
         ],
         [
             button(
