@@ -13,19 +13,20 @@ def button(text, callback=None, url=None, style=None):
 
     kwargs = {}
 
-    if callback is not None:
+    if callback:
         kwargs["callback_data"] = callback
 
-    if url is not None:
+    if url:
         kwargs["url"] = url
 
-    if style is not None:
+    if style:
         kwargs["style"] = style
 
     return InlineKeyboardButton(text, **kwargs)
 
 
 def markup(rows):
+
     return InlineKeyboardMarkup(rows)
 
 
@@ -39,25 +40,13 @@ def force_join_keyboard():
 
     return markup([
         [
-            button(
-                "📢 Main Channel",
-                url=config.MAIN_CHANNEL_LINK ,
-                style="primary"
-            )
+            button("📢 Main Channel", url=config.MAIN_CHANNEL_LINK)
         ],
         [
-            button(
-                "🛡 Expose Mafia",
-                url=config.EXPOSE_CHANNEL_LINK ,
-                style="primary"
-            )
+            button("🛡 Expose Mafia", url=config.EXPOSE_CHANNEL_LINK)
         ],
         [
-            button(
-                "👥 Main Group",
-                url=config.MAIN_GROUP_LINK ,
-                style="primary"
-            )
+            button("👥 Main Group", url=config.MAIN_GROUP_LINK)
         ],
         [
             button(
@@ -85,14 +74,14 @@ def main_menu_keyboard():
             button(
                 "📝 CREATE REPORT",
                 callback="create_report",
-                style="success"
+                style="primary"
             )
         ],
         [
             button(
                 "⚖️ APPEAL",
                 callback="appeal_menu",
-                style="danger"
+                style="primary"
             )
         ],
         [
@@ -105,20 +94,18 @@ def main_menu_keyboard():
         [
             button(
                 "🤝 OFFICIAL MM",
-                url=config.OFFICIAL_MM_LINK,
-                style="success"
+                url=config.OFFICIAL_MM_LINK
             ),
             button(
                 "👥 ADD GROUP",
-                callback="add_to_group",
-                style="primary"
+                callback="add_to_group"
             )
         ],
         [
             button(
                 "📊 STATISTICS",
                 callback="public_statistics",
-                style="danger"
+                style="success"
             )
         ]
     ])
@@ -364,14 +351,12 @@ def search_keyboard():
 # ==========================================
 
 def add_to_group_keyboard():
-
-    import config
-
+    """Create a Telegram deep link that lets users add this bot to their own group."""
     return markup([
         [
             button(
-                "👥 OPEN MAIN GROUP",
-                url=config.MAIN_GROUP_LINK
+                "➕ ADD BOT TO YOUR GROUP",
+                url="https://t.me/Exposemafiabot?startgroup=true"
             )
         ],
         back_button()
@@ -590,9 +575,7 @@ def admin_report_notification_keyboard(report):
         ]
     ]
 
-    if proof_link and proof_link.startswith(
-        ("https://", "http://")
-    ):
+    if proof_link and proof_link.startswith(("https://", "http://")):
 
         rows.append([
             button(
@@ -687,7 +670,7 @@ def remove_moderator_keyboard(moderators):
         rows.append([
             button(
                 f"➖ {user_id}",
-                callback=f"remove_mod_{user_id}",
+                callback=f"select_remove_moderator_{user_id}",
                 style="danger"
             )
         ])
@@ -855,6 +838,42 @@ def banner_management_keyboard():
                 "🗑 REMOVE WELCOME BANNER",
                 callback="remove_welcome_banner",
                 style="danger"
+            )
+        ],
+        [
+            button(
+                "⬅ ADMIN PANEL",
+                callback="admin_panel",
+                style="primary"
+            )
+        ]
+    ])
+
+
+# ==========================================
+
+def group_management_keyboard():
+
+    return markup([
+        [
+            button(
+                "➕ ADD GROUP",
+                callback="add_group",
+                style="success"
+            )
+        ],
+        [
+            button(
+                "➖ REMOVE GROUP",
+                callback="remove_group",
+                style="danger"
+            )
+        ],
+        [
+            button(
+                "👥 GROUP LIST",
+                callback="group_list",
+                style="primary"
             )
         ],
         [
