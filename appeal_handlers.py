@@ -1,8 +1,21 @@
+# =====================================================
+# EXPOSE MAFIA - APPEAL HANDLERS
+# =====================================================
+
 import logging
 import re
 
-from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
-from telegram.ext import ContextTypes, CallbackQueryHandler
+from telegram import (
+    InlineKeyboardButton,
+    InlineKeyboardMarkup,
+    Update
+)
+
+from telegram.constants import ChatType
+from telegram.ext import (
+    ContextTypes,
+    CallbackQueryHandler
+)
 
 import config
 import database
@@ -12,33 +25,53 @@ import channel_handlers
 logger = logging.getLogger(__name__)
 
 
-# -------------------- HELPERS --------------------
+# =====================================================
+# HELPERS
+# =====================================================
 
-def is_admin(user_id):
+def is_super_admin(user_id):
+
     try:
         user_id = int(user_id)
+
+        return user_id in [
+            int(admin_id)
+            for admin_id in config.SUPER_ADMIN_IDS
+        ]
+
     except (TypeError, ValueError):
         return False
 
-    super_admins = [
-        int(admin_id) for admin_id in config.SUPER_ADMIN_IDS
-    ]
 
-    return (
-        user_id in super_admins
-        or database.is_moderator(user_id)
-    )
+def is_admin(user_id):
+
+    try:
+        return (
+            is_super_admin(user_id)
+            or database.is_moderator(int(user_id))
+        )
+
+    except Exception:
+        logger.exception("Admin permission check failed.")
+        return False
 
 
 async def admin_only(update: Update):
-    user = update.effective_user
 
-    if not user or not is_admin(user.id):
-        query = update.callback_query
+    user = update.effective_user
+    chat = update.effective_chat
+    query = update.callback_query
+
+    if (
+        not user
+        or not chat
+        or chat.type != ChatType.PRIVATE
+        or not is_admin(user.id)
+    ):
 
         if query:
             await query.answer(
-                "You are not authorized.",
+                "You are not authorized to use this option.",
                 show_alert=True
             )
 
@@ -48,6 +81,10 @@ async def admin_only(update: Update):
 
 
 def extract_appeal_id(callback_data, prefix):
+
+    if not callback_data:
+        return None
+
     if not callback_data.startswith(prefix):
         return None
 
@@ -60,14 +97,25 @@ def extract_appeal_id(callback_data, prefix):
 
 
 def get_appeal_id(appeal):
+
+    if not appeal:
+        return None
+
     return appeal.get("appeal_id") or appeal.get("id")
 
 
 def appeal_status(appeal):
-    return (appeal.get("status") or "Pending").strip().lower()
+
+    if not appeal:
+        return "unknown"
+
+    return (
+        appeal.get("status") or "pending"
+    ).strip().lower()
 
 
 def already_reviewed_message(status):
+
     if status == "approved":
         return "This appeal has already been approved."
 
@@ -77,25 +125,74 @@ def already_reviewed_message(status):
     return "This appeal is no longer pending."
 
 
-async def edit_review_message(query, text, reply_markup=None):
+async def edit_review_message(
+    query,
+    text,
+    reply_markup=None
+):
+
     try:
+
         await query.edit_message_text(
-            text,
+            text=text,
             reply_markup=reply_markup
         )
+
     except Exception:
-        logger.exception("Could not edit appeal review message.")
+
+        logger.exception(
+            "Could not edit appeal review message."
+        )
 
 
-# -------------------- KEYBOARDS --------------------
+async def log_appeal_activity(
+    user,
+    action,
+    appeal_id,
+    details=""
+):
+
+    try:
+
+        database.add_admin_activity(
+            user.id,
+            action,
+            details or f"Appeal {appeal_id}"
+        )
+
+        logger.info(
+            "Appeal activity logged: admin=%s action=%s appeal=%s",
+            user.id,
+            action,
+            appeal_id
+        )
+
+        return True
+
+    except Exception:
+
+        logger.exception(
+            "Appeal activity logging failed: %s",
+            appeal_id
+        )
+
+        return False
+
+
+# =====================================================
+# KEYBOARDS
+# =====================================================
 
 def appeal_list_keyboard(appeals):
+
     keyboard = []
 
     for appeal in appeals:
+
         appeal_id = get_appeal_id(appeal)
 
         if appeal_id:
+
             keyboard.append([
                 InlineKeyboardButton(
                     f"📋 Appeal {appeal_id}",
@@ -114,6 +211,7 @@ def appeal_list_keyboard(appeals):
 
 
 def appeal_detail_keyboard(appeal_id):
+
     return InlineKeyboardMarkup([
         [
             InlineKeyboardButton(
@@ -140,12 +238,15 @@ def appeal_detail_keyboard(appeal_id):
     ])
 
 
-# -------------------- PENDING APPEALS --------------------
+# =====================================================
+# PENDING APPEALS
+# =====================================================
 
 async def pending_appeals(
     update: Update,
     context: ContextTypes.DEFAULT_TYPE
 ):
+
     query = update.callback_query
 
     if not await admin_only(update):
@@ -156,6 +257,7 @@ async def pending_appeals(
     appeals = database.get_pending_appeals()
 
     if not appeals:
+
         await query.edit_message_text(
             "✅ No pending appeals found.",
             reply_markup=InlineKeyboardMarkup([
@@ -167,32 +269,34 @@ async def pending_appeals(
                 ]
             ])
         )
+
         return
 
     text = (
-        "📋 *PENDING APPEALS*\n\n"
+        "📋 <b>PENDING APPEALS</b>\n\n"
         "Select an appeal to review:"
     )
 
     await query.edit_message_text(
         text,
-        parse_mode="Markdown",
+        parse_mode="HTML",
         reply_markup=appeal_list_keyboard(appeals)
     )
 
 
-# -------------------- VIEW APPEAL --------------------
+# =====================================================
+# VIEW APPEAL
+# =====================================================
 
 async def view_appeal(
     update: Update,
     context: ContextTypes.DEFAULT_TYPE
 ):
+
     query = update.callback_query
 
     if not await admin_only(update):
         return
-
-    await query.answer()
 
     appeal_id = extract_appeal_id(
         query.data,
@@ -200,19 +304,33 @@ async def view_appeal(
     )
 
     if not appeal_id:
+
+        await query.answer(
+            "Invalid appeal ID.",
+            show_alert=True
+        )
+
         return
+
+    await query.answer()
 
     appeal = database.get_appeal(appeal_id)
 
     if not appeal:
+
         await edit_review_message(
             query,
             "❌ Appeal not found."
         )
+
         return
 
     report_id = appeal.get("report_id")
-    report = database.get_report(report_id) if report_id else None
+
+    report = (
+        database.get_report(report_id)
+        if report_id else None
+    )
 
     reason = (
         appeal.get("description")
@@ -220,46 +338,51 @@ async def view_appeal(
         or "Not provided"
     )
 
-    exposure_link = appeal.get("exposure_link") or "Not provided"
+    exposure_link = (
+        appeal.get("exposure_link")
+        or "Not provided"
+    )
 
     status = appeal.get("status") or "Pending"
 
     text = (
-        f"📋 *APPEAL {appeal_id}*\n\n"
-        f"🆔 Report ID: `{report_id}`\n"
-        f"👤 User ID: `{appeal.get('user_id')}`\n"
+        f"📋 <b>APPEAL {appeal_id}</b>\n\n"
+        f"🆔 Report ID: <code>{report_id or 'N/A'}</code>\n"
+        f"👤 User ID: <code>{appeal.get('user_id')}</code>\n"
         f"📌 Status: {status}\n\n"
-        f"📝 *Appeal Reason:*\n{reason}\n\n"
-        f"🔗 *Exposure Post:*\n{exposure_link}"
+        f"📝 <b>Appeal Reason:</b>\n{reason}\n\n"
+        f"🔗 <b>Exposure Post:</b>\n{exposure_link}"
     )
 
     if report:
+
         text += (
-            "\n\n📄 *RELATED REPORT*\n"
+            "\n\n📄 <b>RELATED REPORT</b>\n"
             f"Username: @{report.get('scammer_username') or 'Unknown'}\n"
-            f"Report ID: `{report_id}`"
+            f"Report ID: <code>{report_id}</code>"
         )
 
     await query.edit_message_text(
         text,
-        parse_mode="Markdown",
+        parse_mode="HTML",
         disable_web_page_preview=True,
         reply_markup=appeal_detail_keyboard(appeal_id)
     )
 
 
-# -------------------- VIEW RELATED REPORT --------------------
+# =====================================================
+# VIEW RELATED REPORT
+# =====================================================
 
 async def view_appeal_report(
     update: Update,
     context: ContextTypes.DEFAULT_TYPE
 ):
+
     query = update.callback_query
 
     if not await admin_only(update):
         return
-
-    await query.answer()
 
     appeal_id = extract_appeal_id(
         query.data,
@@ -267,44 +390,60 @@ async def view_appeal_report(
     )
 
     if not appeal_id:
+
+        await query.answer(
+            "Invalid appeal ID.",
+            show_alert=True
+        )
+
         return
+
+    await query.answer()
 
     appeal = database.get_appeal(appeal_id)
 
     if not appeal:
+
         await edit_review_message(
             query,
             "❌ Appeal not found."
         )
+
         return
 
     report_id = appeal.get("report_id")
-    report = database.get_report(report_id) if report_id else None
+
+    report = (
+        database.get_report(report_id)
+        if report_id else None
+    )
 
     if not report:
-        await query.answer(
-            "Related report not found.",
-            show_alert=True
+
+        await edit_review_message(
+            query,
+            "❌ Related report not found."
         )
+
         return
 
     text = (
-        "📄 *RELATED REPORT*\n\n"
-        f"🆔 Report ID: `{report_id}`\n"
+        "📄 <b>RELATED REPORT</b>\n\n"
+        f"🆔 Report ID: <code>{report_id}</code>\n"
         f"👤 Username: @{report.get('scammer_username') or 'Unknown'}\n"
         f"Name: {report.get('scammer_name') or 'Unknown'}\n"
         f"💰 Amount: {report.get('amount', 'N/A')} "
         f"{report.get('currency', '')}\n"
         f"📌 Status: {report.get('status', 'Unknown')}\n\n"
-        f"📝 Description:\n"
+        f"📝 <b>Description:</b>\n"
         f"{report.get('description') or 'Not provided'}\n\n"
-        f"🔗 Proof:\n"
+        f"🔗 <b>Proof:</b>\n"
         f"{report.get('proof_link') or 'Not provided'}"
     )
 
     await query.edit_message_text(
         text,
-        parse_mode="Markdown",
+        parse_mode="HTML",
         disable_web_page_preview=True,
         reply_markup=InlineKeyboardMarkup([
             [
@@ -317,18 +456,19 @@ async def view_appeal_report(
     )
 
 
-# -------------------- APPROVE APPEAL --------------------
+# =====================================================
+# APPROVE APPEAL
+# =====================================================
 
 async def approve_appeal(
     update: Update,
     context: ContextTypes.DEFAULT_TYPE
 ):
+
     query = update.callback_query
 
     if not await admin_only(update):
         return
-
-    await query.answer()
 
     appeal_id = extract_appeal_id(
         query.data,
@@ -336,87 +476,129 @@ async def approve_appeal(
     )
 
     if not appeal_id:
+
+        await query.answer(
+            "Invalid appeal ID.",
+            show_alert=True
+        )
+
         return
 
     appeal = database.get_appeal(appeal_id)
 
     if not appeal:
-        await edit_review_message(
-            query,
-            "❌ Appeal not found."
+
+        await query.answer(
+            "Appeal not found.",
+            show_alert=True
         )
+
         return
 
     current_status = appeal_status(appeal)
 
-    # Prevent duplicate decisions.
     if current_status != "pending":
+
         await query.answer(
             already_reviewed_message(current_status),
             show_alert=True
         )
+
         return
 
-    # Database performs an atomic Pending-only status update.
+    await query.answer()
+
     success = database.update_appeal_status(
         appeal_id,
         "Approved",
-        admin_id=query.from_user.id
+        admin_id=query.from_user.id,
+        reviewed_by=(
+            query.from_user.username
+            or str(query.from_user.id)
+        )
     )
 
     if not success:
+
         latest_appeal = database.get_appeal(appeal_id)
 
-        latest_status = (
-            appeal_status(latest_appeal)
-            if latest_appeal
-            else "unknown"
-        )
+        latest_status = appeal_status(latest_appeal)
 
-        await query.answer(
-            already_reviewed_message(latest_status),
-            show_alert=True
-        )
-        return
-
-    report_id = appeal.get("report_id")
-    report = database.get_report(report_id) if report_id else None
-
-    if not report:
         await edit_review_message(
             query,
-            f"⚠️ Appeal {appeal_id} approved in the database, "
-            "but the related report could not be found."
+            already_reviewed_message(latest_status)
         )
+
         return
 
-    # Update the existing exposure post.
+    await log_appeal_activity(
+        query.from_user,
+        "approve_appeal",
+        appeal_id,
+        f"Approved appeal {appeal_id}"
+    )
+
+    report_id = appeal.get("report_id")
+
+    report = (
+        database.get_report(report_id)
+        if report_id else None
+    )
+
+    if not report:
+
+        await edit_review_message(
+            query,
+            f"⚠️ Appeal {appeal_id} approved in database, "
+            "but the related report could not be found."
+        )
+
+        return
+
+    # Update existing exposure post.
+
     try:
+
         channel_updated = await channel_handlers.publish_appeal_cleared(
             context,
             report
         )
+
     except Exception:
+
         logger.exception(
-            "Failed to update exposure post for appeal %s",
+            "Exposure post update failed for appeal %s",
             appeal_id
         )
+
         channel_updated = False
 
     if not channel_updated:
+
+        await log_appeal_activity(
+            query.from_user,
+            "appeal_exposure_update_failed",
+            appeal_id,
+            f"Exposure post update failed for appeal {appeal_id}"
+        )
+
         await edit_review_message(
             query,
-            f"⚠️ Appeal {appeal_id} approved in the database, "
-            "but the exposure post could not be updated.\n\n"
-            "Please check the channel permissions and message reference."
+            f"⚠️ Appeal {appeal_id} approved in database.\n\n"
+            "However, the existing exposure post could not be updated. "
+            "Please check channel permissions and message reference."
         )
+
         return
 
-    # Notify the appeal owner.
+    # Notify appeal owner.
+
     user_id = appeal.get("user_id")
 
     if user_id:
+
         try:
+
             await context.bot.send_message(
                 chat_id=user_id,
                 text=(
@@ -424,24 +606,13 @@ async def approve_appeal(
                     "The related exposure post has been updated."
                 )
             )
+
         except Exception:
+
             logger.warning(
-                "Could not notify appeal user %s",
+                "Could not notify appeal owner %s",
                 user_id
             )
-
-    # Admin activity log.
-    try:
-        database.add_admin_activity(
-            query.from_user.id,
-            "approve_appeal",
-            f"Approved appeal {appeal_id}"
-        )
-    except Exception:
-        logger.exception(
-            "Failed to log appeal approval: %s",
-            appeal_id
-        )
 
     await edit_review_message(
         query,
@@ -450,18 +621,19 @@ async def approve_appeal(
     )
 
 
-# -------------------- REJECT APPEAL --------------------
+# =====================================================
+# REJECT APPEAL
+# =====================================================
 
 async def reject_appeal(
     update: Update,
     context: ContextTypes.DEFAULT_TYPE
 ):
+
     query = update.callback_query
 
     if not await admin_only(update):
         return
-
-    await query.answer()
 
     appeal_id = extract_appeal_id(
         query.data,
@@ -469,53 +641,76 @@ async def reject_appeal(
     )
 
     if not appeal_id:
+
+        await query.answer(
+            "Invalid appeal ID.",
+            show_alert=True
+        )
+
         return
 
     appeal = database.get_appeal(appeal_id)
 
     if not appeal:
-        await edit_review_message(
-            query,
-            "❌ Appeal not found."
+
+        await query.answer(
+            "Appeal not found.",
+            show_alert=True
         )
+
         return
 
     current_status = appeal_status(appeal)
 
-    # Prevent duplicate decisions.
     if current_status != "pending":
+
         await query.answer(
             already_reviewed_message(current_status),
             show_alert=True
         )
+
         return
+
+    await query.answer()
 
     success = database.update_appeal_status(
         appeal_id,
         "Rejected",
-        admin_id=query.from_user.id
+        admin_id=query.from_user.id,
+        reviewed_by=(
+            query.from_user.username
+            or str(query.from_user.id)
+        )
     )
 
     if not success:
+
         latest_appeal = database.get_appeal(appeal_id)
 
-        latest_status = (
-            appeal_status(latest_appeal)
-            if latest_appeal
-            else "unknown"
+        latest_status = appeal_status(latest_appeal)
+
+        await edit_review_message(
+            query,
+            already_reviewed_message(latest_status)
         )
 
-        await query.answer(
-            already_reviewed_message(latest_status),
-            show_alert=True
-        )
         return
 
-    # Notify the appeal owner.
+    await log_appeal_activity(
+        query.from_user,
+        "reject_appeal",
+        appeal_id,
+        f"Rejected appeal {appeal_id}"
+    )
+
+    # Notify appeal owner.
+
     user_id = appeal.get("user_id")
 
     if user_id:
+
         try:
+
             await context.bot.send_message(
                 chat_id=user_id,
                 text=(
@@ -523,24 +718,13 @@ async def reject_appeal(
                     "The original report status remains unchanged."
                 )
             )
+
         except Exception:
+
             logger.warning(
-                "Could not notify appeal user %s",
+                "Could not notify appeal owner %s",
                 user_id
             )
-
-    # Admin activity log.
-    try:
-        database.add_admin_activity(
-            query.from_user.id,
-            "reject_appeal",
-            f"Rejected appeal {appeal_id}"
-        )
-    except Exception:
-        logger.exception(
-            "Failed to log appeal rejection: %s",
-            appeal_id
-        )
 
     await edit_review_message(
         query,
@@ -548,7 +732,9 @@ async def reject_appeal(
     )
 
 
-# -------------------- REGISTER HANDLERS --------------------
+# =====================================================
+# REGISTER HANDLERS
+# =====================================================
 
 def register_appeal_handlers(application):
 
@@ -585,4 +771,8 @@ def register_appeal_handlers(application):
             view_appeal,
             pattern=r"^view_appeal_[A-Za-z0-9-]+$"
         )
+    )
+
+    logger.info(
+        "Appeal handlers registered successfully."
     )
