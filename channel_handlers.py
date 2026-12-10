@@ -108,7 +108,8 @@ async def publish_exposure(context, report):
                 disable_web_page_preview=True
             )
 
-        database.set_exposure_message_id(report["id"], message.message_id)
+        # Store against the public report_id, not the internal integer ID.
+        database.set_exposure_message_id(report["report_id"], message.message_id)
         return True
     except TelegramError:
         logger.exception("Failed to publish exposure for report %s", report.get("id"))
@@ -121,95 +122,92 @@ async def publish_exposure(context, report):
 # -------------------- APPEAL CLEARED MESSAGE --------------------
 
 def build_appeal_cleared_text(report):
-    report_id = report.get("id", "N/A")
-
+    """Clean HTML caption shown after an appeal has been approved."""
+    report_id = report.get("report_id") or report.get("id") or "N/A"
     return (
-        "✅ *REPORT CLEARED AFTER APPEAL*\n\n"
-        f"🆔 Report ID: `{report_id}`\n\n"
-        "The appeal for this report has been reviewed and approved "
-        "by the moderation team.\n\n"
-        "The original allegation should no longer be treated as "
-        "an active report.\n\n"
-        "━━━━━━━━━━━━━━━━━━\n"
-        "🛡 This update reflects the outcome of the appeal review."
+        "✅ <b>THIS GUY IS NOT A SCAMMER</b>\n\n"
+        f"🆔 <b>Report ID:</b> <code>{escape(str(report_id))}</code>\n\n"
+        "This account has been reviewed and cleared after appeal.\n"
+        "The previous exposure has been removed."
     )
 
 
 # -------------------- UPDATE EXPOSURE AFTER APPEAL --------------------
 
 async def publish_appeal_cleared(context, report):
-    """
-    Edits the existing exposure post after an appeal is approved.
-    """
-
+    """Replace the original exposure card with the appeal-cleared banner."""
     message_id = report.get("exposure_message_id")
+    if not message_id:
+        # Recover from the database by the public report ID if the report dict
+        # did not include the stored message ID.
+        message_id = database.get_exposure_message_id(report.get("report_id"))
 
     if not message_id:
-        logger.warning(
-            "No exposure message ID found for report %s",
-            report.get("id")
+        logger.error(
+            "Cannot update exposure post: no stored message ID for report %s",
+            report.get("report_id")
         )
         return False
 
-    try:
-        markup = InlineKeyboardMarkup([
-            [InlineKeyboardButton(
-                "🛡️ OFFICIAL MM",
-                url=config.OFFICIAL_MM_LINK,
-                style="success"
-            )],
-            [InlineKeyboardButton(
-                "🌐 COMMUNITY",
-                url=config.COMMUNITY_LINK,
-                style="success"
-            )]
-        ])
-        appeal_banner = database.get_banner("appeal") or getattr(config, "APPEAL_CLEARED_BANNER", "")
+    markup = InlineKeyboardMarkup([
+        [InlineKeyboardButton("🛡️ OFFICIAL MM", url=config.OFFICIAL_MM_LINK, style="success")],
+        [InlineKeyboardButton("🌐 COMMUNITY", url=config.COMMUNITY_LINK, style="primary")]
+    ])
+    cleared_text = build_appeal_cleared_text(report)
+    appeal_banner = database.get_banner("appeal") or getattr(
+        config, "APPEAL_CLEARED_BANNER", ""
+    )
 
+    try:
         if appeal_banner:
-            # Replace the image as well as the caption when the original exposure post is a photo.
             try:
                 await context.bot.edit_message_media(
                     chat_id=config.EXPOSURE_LIVE_CHANNEL_ID,
                     message_id=message_id,
                     media=InputMediaPhoto(
                         media=appeal_banner,
-                        caption=build_appeal_cleared_text(report),
+                        caption=cleared_text,
                         parse_mode="HTML"
                     ),
                     reply_markup=markup
                 )
+                return True
             except TelegramError:
-                # Older exposure posts may be text-only; update their text instead.
-                await context.bot.edit_message_text(
-                    chat_id=config.EXPOSURE_LIVE_CHANNEL_ID,
-                    message_id=message_id,
-                    text=build_appeal_cleared_text(report),
-                    parse_mode="HTML",
-                    reply_markup=markup,
-                    disable_web_page_preview=True
+                logger.exception(
+                    "Could not replace exposure media for report %s; trying caption/text edit",
+                    report.get("report_id")
                 )
-        else:
+
+        # Existing exposure posts may be photos or text-only messages.
+        try:
             await context.bot.edit_message_caption(
                 chat_id=config.EXPOSURE_LIVE_CHANNEL_ID,
                 message_id=message_id,
-                caption=build_appeal_cleared_text(report),
+                caption=cleared_text,
                 parse_mode="HTML",
                 reply_markup=markup
             )
-
+        except TelegramError:
+            await context.bot.edit_message_text(
+                chat_id=config.EXPOSURE_LIVE_CHANNEL_ID,
+                message_id=message_id,
+                text=cleared_text,
+                parse_mode="HTML",
+                reply_markup=markup,
+                disable_web_page_preview=True
+            )
         return True
 
     except TelegramError:
         logger.exception(
-            "Failed to edit exposure post for report %s",
-            report.get("id")
+            "Failed to update exposure post for report %s",
+            report.get("report_id")
         )
         return False
-
     except Exception:
         logger.exception(
             "Unexpected error while clearing report %s",
-            report.get("id")
+            report.get("report_id")
         )
         return False
+
