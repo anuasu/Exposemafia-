@@ -40,13 +40,19 @@ def force_join_keyboard():
 
     return markup([
         [
-            button("📢 MAIN CHANNEL", url=config.MAIN_CHANNEL_LINK)
+            button("📢 MAIN CHANNEL", url=config.MAIN_CHANNEL_LINK,
+            style="primary"
+            )
         ],
         [
-            button("🛡 EXPOSE MAFIA CHANNEL", url=config.EXPOSE_CHANNEL_LINK)
+            button("🛡 EXPOSE MAFIA CHANNEL", url=config.EXPOSE_CHANNEL_LINK,
+            style="primary"
+            )
         ],
         [
-            button("👥 MAIN GROUP", url=config.MAIN_GROUP_LINK)
+            button("👥 MAIN GROUP", url=config.MAIN_GROUP_LINK,
+            style="primary"
+            )
         ],
         [
             button(
@@ -74,14 +80,14 @@ def main_menu_keyboard():
             button(
                 "📝 CREATE REPORT",
                 callback="create_report",
-                style="primary"
+                style="success"
             )
         ],
         [
             button(
                 "⚖️ APPEAL",
                 callback="appeal_menu",
-                style="primary"
+                style="danger"
             )
         ],
         [
@@ -94,7 +100,8 @@ def main_menu_keyboard():
         [
             button(
                 "🤝 OFFICIAL MM",
-                url=config.OFFICIAL_MM_LINK
+                url=config.OFFICIAL_MM_LINK,
+                style="success"
             ),
             button(
                 "➕ ADD TO GROUP",
@@ -106,11 +113,10 @@ def main_menu_keyboard():
             button(
                 "📊 STATISTICS",
                 callback="public_statistics",
-                style="success"
+                style="danger"
             )
         ]
     ])
-
 
 get_main_menu = main_menu_keyboard
 
