@@ -853,13 +853,13 @@ async def submit_appeal(update, context):
         )
 
         appeal_text = (
-            "📩 <b>NEW APPEAL SUBMITTED</b>\\n\\n"
-            f"<b>Appeal ID:</b> <code>{escape(str(appeal_id))}</code>\\n"
-            f"<b>Report ID:</b> <code>{escape(str(data['report_id']))}</code>\\n"
-            f"<b>User:</b> {escape(query.from_user.full_name)}\\n"
-            f"<b>User ID:</b> <code>{query.from_user.id}</code>\\n\\n"
-            f"<b>Appeal Reason:</b>\\n{escape(data['description'])}\\n\\n"
-            f"<b>Exposure Link:</b> {escape(data['exposure_link'])}\\n"
+            "📩 <b>NEW APPEAL SUBMITTED</b>\n\n"
+            f"<b>Appeal ID:</b> <code>{escape(str(appeal_id))}</code>\n"
+            f"<b>Report ID:</b> <code>{escape(str(data['report_id']))}</code>\n"
+            f"<b>User:</b> {escape(query.from_user.full_name)}\n"
+            f"<b>User ID:</b> <code>{query.from_user.id}</code>\n\n"
+            f"<b>Appeal Reason:</b>\n{escape(data['description'])}\n\n"
+            f"<b>Exposure Link:</b> {escape(data['exposure_link'])}\n"
             "<b>Status:</b> ⏳ Pending"
         )
 
@@ -937,7 +937,15 @@ async def submit_appeal(update, context):
         else:
             alert_text = "Appeal save nahi ho payi. Please try again or contact support."
 
-        await query.answer(alert_text, show_alert=True)
+        # The callback query was already answered at the start of this
+        # handler, so do not answer it a second time. Keep the confirmation
+        # keyboard visible so the user can retry without re-entering details.
+        await edit_or_reply(
+            query,
+            f"⚠️ <b>{escape(alert_text)}</b>\n\n"
+            "Your appeal details are still saved here. Please try again.",
+            appeal_confirmation_keyboard()
+        )
 
 
 # =====================================================
