@@ -240,6 +240,7 @@ def init_db():
         """)
 
         # Existing database migrations.
+
         ensure_column(
             conn,
             "reports",
@@ -247,8 +248,8 @@ def init_db():
             "INTEGER"
         )
 
-        # Additive migrations for appeal fields used by the current appeal flow.
-        # These preserve existing rows and do not reset the database.
+        # Appeal migrations.
+
         ensure_column(conn, "appeals", "appeal_id", "TEXT")
         ensure_column(conn, "appeals", "description", "TEXT")
         ensure_column(conn, "appeals", "exposure_link", "TEXT")
@@ -256,17 +257,37 @@ def init_db():
         ensure_column(conn, "appeals", "created_at", "TEXT")
         ensure_column(conn, "appeals", "updated_at", "TEXT")
 
-        # Backfill stable IDs for legacy appeal rows before creating the unique index.
+        # Backfill stable IDs for legacy appeals.
+
         legacy_appeals = conn.execute(
-            "SELECT id FROM appeals WHERE appeal_id IS NULL OR appeal_id = '' ORDER BY id"
+            """
+            SELECT id
+            FROM appeals
+            WHERE appeal_id IS NULL OR appeal_id = ''
+            ORDER BY id
+            """
         ).fetchall()
+
         for legacy in legacy_appeals:
+
             conn.execute(
-                "UPDATE appeals SET appeal_id = ? WHERE id = ?",
-                (f"EA-{legacy['id']:05d}", legacy["id"])
+                """
+                UPDATE appeals
+                SET appeal_id = ?
+                WHERE id = ?
+                """,
+                (
+                    f"EA-{legacy['id']:05d}",
+                    legacy["id"]
+                )
             )
+
         conn.execute(
-            "CREATE UNIQUE INDEX IF NOT EXISTS idx_appeals_appeal_id ON appeals(appeal_id)"
+            """
+            CREATE UNIQUE INDEX IF NOT EXISTS
+            idx_appeals_appeal_id
+            ON appeals(appeal_id)
+            """
         )
 
         ensure_column(
@@ -645,7 +666,6 @@ def create_report(
 
         scammer = None
 
-        # Find by Telegram Chat ID.
         if scammer_chat_id is not None:
 
             scammer = conn.execute(
@@ -657,7 +677,6 @@ def create_report(
                 (scammer_chat_id,)
             ).fetchone()
 
-        # If Chat ID is unavailable, find by username.
         if scammer is None and scammer_username:
 
             normalized = scammer_username.lstrip("@").lower()
@@ -673,7 +692,6 @@ def create_report(
                 (normalized,)
             ).fetchone()
 
-        # Create a new scammer if no match exists.
         if scammer is None:
 
             cursor = conn.execute(
@@ -1433,7 +1451,6 @@ def add_admin_activity(
     details=None
 ):
 
-    # Backward compatibility for older calls.
     if action is None and admin_username:
         action = admin_username
         admin_username = ""
@@ -1970,19 +1987,39 @@ def add_backup_history(
 # BACKUP DATABASE
 # ==========================================
 
-def create_database_backup(destination):
+def create_database_backup(destination=None):
 
     if not destination:
-        raise ValueError("Backup destination is required.")
+
+        backup_dir = os.path.join(
+            os.path.dirname(DATABASE_FILE) or ".",
+            "backups"
+        )
+
+        os.makedirs(
+            backup_dir,
+            exist_ok=True
+        )
+
+        filename = (
+            "expose_mafia_"
+            + datetime.now(TIMEZONE).strftime("%Y%m%d_%H%M%S")
+            + ".db"
+        )
+
+        destination = os.path.join(
+            backup_dir,
+            filename
+        )
+
+    os.makedirs(
+        os.path.dirname(destination) or ".",
+        exist_ok=True
+    )
 
     source = get_connection()
 
     try:
-
-        os.makedirs(
-            os.path.dirname(destination) or ".",
-            exist_ok=True
-        )
 
         target = sqlite3.connect(destination)
 
@@ -1992,6 +2029,11 @@ def create_database_backup(destination):
 
         finally:
             target.close()
+
+        logger.info(
+            "Database backup created: %s",
+            destination
+        )
 
         return destination
 
