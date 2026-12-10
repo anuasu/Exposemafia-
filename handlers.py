@@ -926,13 +926,18 @@ async def submit_appeal(update, context):
 
         await edit_or_reply(query, confirmation, back_keyboard())
 
-    except Exception:
+    except Exception as exc:
         logger.exception("Appeal submission failed")
 
-        await query.answer(
-            "Appeal submit nahi ho payi.",
-            show_alert=True
-        )
+        # Keep the user's appeal details so they can retry after a transient
+        # database/notification problem. Show a useful, non-technical reason.
+        reason = str(exc).strip()
+        if isinstance(exc, (ValueError,)) and reason:
+            alert_text = reason[:180]
+        else:
+            alert_text = "Appeal save nahi ho payi. Please try again or contact support."
+
+        await query.answer(alert_text, show_alert=True)
 
 
 # =====================================================
