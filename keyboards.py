@@ -421,13 +421,6 @@ def admin_panel_keyboard(super_admin=True):
             ],
             [
                 button(
-                    "👥 GROUP MANAGEMENT",
-                    callback="group_management",
-                    style="primary"
-                )
-            ],
-            [
-                button(
                     "💾 BACKUP & RESTORE",
                     callback="backup_menu",
                     style="primary"
@@ -859,8 +852,6 @@ def banner_management_keyboard():
     ])
 
 
-# ==========================================
-# GROUP MANAGEMENT
 # ==========================================
 
 def group_management_keyboard():
