@@ -217,13 +217,15 @@ async def show_main_menu(update, context):
         "Select an option below."
     )
 
-    banner = getattr(config, "WELCOME_BANNER", "")
+    banner = database.get_banner("welcome") or getattr(config, "WELCOME_BANNER", "")
 
     if banner:
         try:
             await context.bot.send_photo(
                 chat_id=user.id,
                 photo=banner,
+                caption=text,
+                parse_mode=ParseMode.HTML,
                 reply_markup=keyboards.main_menu_keyboard()
             )
             return
@@ -599,46 +601,50 @@ async def submit_report(update, context):
         notification_sent = False
         delivery_errors = []
 
-        # Notify the log channel, every super admin, and every moderator.
-        recipients = []
-        log_chat_id = getattr(config, "ADMIN_LOG_CHANNEL_ID", None)
-        if log_chat_id:
-            recipients.append(log_chat_id)
-
-        recipients.extend(getattr(config, "SUPER_ADMIN_IDS", []) or [])
+        # First try the configured admin log channel.
         try:
-            recipients.extend(
-                moderator.get("user_id")
-                for moderator in (database.get_all_moderators() or [])
+            await context.bot.send_message(
+                chat_id=config.ADMIN_LOG_CHANNEL_ID,
+                text=log_text,
+                reply_markup=keyboards.admin_report_notification_keyboard(report),
+                parse_mode=ParseMode.HTML,
+                disable_web_page_preview=True
             )
-        except Exception:
-            logger.exception("Could not load moderators for report notification")
+            notification_sent = True
+            logger.info(
+                "Report notification %s sent to admin log channel %s",
+                report_id, config.ADMIN_LOG_CHANNEL_ID
+            )
+        except TelegramError as exc:
+            delivery_errors.append(f"Admin log channel: {exc}")
+            logger.exception(
+                "Failed to send report %s to admin log channel %s",
+                report_id, config.ADMIN_LOG_CHANNEL_ID
+            )
 
-        # Preserve order while avoiding duplicate chat IDs.
-        unique_recipients = list(dict.fromkeys(
-            recipient for recipient in recipients if recipient is not None
-        ))
-
-        for recipient_id in unique_recipients:
-            try:
-                await context.bot.send_message(
-                    chat_id=recipient_id,
-                    text=log_text,
-                    reply_markup=keyboards.admin_report_notification_keyboard(report),
-                    parse_mode=ParseMode.HTML,
-                    disable_web_page_preview=True
-                )
-                notification_sent = True
-                logger.info(
-                    "Report %s notification delivered to %s",
-                    report_id, recipient_id
-                )
-            except TelegramError as exc:
-                delivery_errors.append(f"{recipient_id}: {exc}")
-                logger.exception(
-                    "Failed to deliver report %s notification to %s",
-                    report_id, recipient_id
-                )
+        # If the log channel rejects the message (wrong ID / bot lacks access),
+        # send the same actionable notification directly to configured super admins.
+        if not notification_sent:
+            for admin_id in getattr(config, "SUPER_ADMIN_IDS", []):
+                try:
+                    await context.bot.send_message(
+                        chat_id=admin_id,
+                        text=log_text,
+                        reply_markup=keyboards.admin_report_notification_keyboard(report),
+                        parse_mode=ParseMode.HTML,
+                        disable_web_page_preview=True
+                    )
+                    notification_sent = True
+                    logger.info(
+                        "Report notification %s sent directly to super admin %s",
+                        report_id, admin_id
+                    )
+                except TelegramError as exc:
+                    delivery_errors.append(f"Super admin {admin_id}: {exc}")
+                    logger.exception(
+                        "Failed to send report %s notification to super admin %s",
+                        report_id, admin_id
+                    )
 
         context.user_data.clear()
 
@@ -737,22 +743,20 @@ async def start_appeal(update, context):
     report = database.get_report(report_id)
 
     if not report:
-        await edit_or_reply(query, "Report not found.", back_keyboard())
+        await query.answer("Report not found.", show_alert=True)
         return
 
     if report.get("reporter_id") != query.from_user.id:
-        await edit_or_reply(
-            query,
+        await query.answer(
             "You can only appeal your own report.",
-            back_keyboard()
+            show_alert=True
         )
         return
 
     if report.get("status") != "Approved":
-        await edit_or_reply(
-            query,
+        await query.answer(
             "Only approved reports can be appealed.",
-            back_keyboard()
+            show_alert=True
         )
         return
 
@@ -836,7 +840,7 @@ async def submit_appeal(update, context):
     if get_state(context) != "appeal_confirm":
         await edit_or_reply(
             query,
-            "Appeal session expired. Please start again.",
+            "⚠️ <b>Appeal session expired.</b> Please start the appeal again.",
             back_keyboard()
         )
         return
@@ -852,99 +856,64 @@ async def submit_appeal(update, context):
             exposure_link=data["exposure_link"]
         )
 
-        appeal_text = (
-            "📩 <b>NEW APPEAL SUBMITTED</b>\n\n"
-            f"<b>Appeal ID:</b> <code>{escape(str(appeal_id))}</code>\n"
-            f"<b>Report ID:</b> <code>{escape(str(data['report_id']))}</code>\n"
-            f"<b>User:</b> {escape(query.from_user.full_name)}\n"
-            f"<b>User ID:</b> <code>{query.from_user.id}</code>\n\n"
-            f"<b>Appeal Reason:</b>\n{escape(data['description'])}\n\n"
-            f"<b>Exposure Link:</b> {escape(data['exposure_link'])}\n"
-            "<b>Status:</b> ⏳ Pending"
-        )
-
-        appeal_notification_sent = False
-        appeal_delivery_errors = []
-        recipients = []
-        log_chat_id = getattr(config, "ADMIN_LOG_CHANNEL_ID", None)
-        if log_chat_id:
-            recipients.append(log_chat_id)
-
-        recipients.extend(getattr(config, "SUPER_ADMIN_IDS", []) or [])
         try:
-            recipients.extend(
-                moderator.get("user_id")
-                for moderator in (database.get_all_moderators() or [])
+            await context.bot.send_message(
+                chat_id=config.ADMIN_LOG_CHANNEL_ID,
+                text=(
+                    "📩 <b>New Appeal Submitted</b>\n\n"
+                    f"<b>Appeal ID:</b> {escape(str(appeal_id))}\n"
+                    f"<b>Report ID:</b> {escape(data['report_id'])}\n"
+                    f"<b>User ID:</b> <code>{query.from_user.id}</code>\n"
+                    f"<b>Description:</b>\n{escape(data['description'])}\n"
+                    f"<b>Exposure Link:</b> {escape(data['exposure_link'])}\n"
+                    "<b>Status:</b> Pending"
+                ),
+                reply_markup=keyboards.appeal_review_keyboard(appeal_id),
+                parse_mode=ParseMode.HTML,
+                disable_web_page_preview=True
             )
-        except Exception:
-            logger.exception("Could not load moderators for appeal notification")
 
-        unique_recipients = list(dict.fromkeys(
-            recipient for recipient in recipients if recipient is not None
-        ))
+        except TelegramError:
+            logger.exception("Admin log channel notification failed for appeal %s", appeal_id)
 
-        for recipient_id in unique_recipients:
+        # Notify each configured super admin as a backup to the log channel.
+        for admin_id in getattr(config, "SUPER_ADMIN_IDS", []):
             try:
                 await context.bot.send_message(
-                    chat_id=recipient_id,
-                    text=appeal_text,
+                    chat_id=admin_id,
+                    text=(
+                        "📩 <b>New Appeal Submitted</b>\n\n"
+                        f"<b>Appeal ID:</b> <code>{escape(str(appeal_id))}</code>\n"
+                        f"<b>Report ID:</b> <code>{escape(str(data['report_id']))}</code>\n"
+                        f"<b>User ID:</b> <code>{query.from_user.id}</code>\n"
+                        f"<b>Description:</b>\n{escape(data['description'])}\n"
+                        f"<b>Exposure Link:</b> {escape(data['exposure_link'])}\n"
+                        "<b>Status:</b> Pending"
+                    ),
                     reply_markup=keyboards.appeal_review_keyboard(appeal_id),
                     parse_mode=ParseMode.HTML,
                     disable_web_page_preview=True
                 )
-                appeal_notification_sent = True
-                logger.info(
-                    "Appeal %s notification delivered to %s",
-                    appeal_id, recipient_id
-                )
-            except TelegramError as exc:
-                appeal_delivery_errors.append(f"{recipient_id}: {exc}")
-                logger.exception(
-                    "Failed to deliver appeal %s notification to %s",
-                    appeal_id, recipient_id
-                )
+            except TelegramError:
+                logger.exception("Could not notify super admin %s about appeal %s", admin_id, appeal_id)
 
         context.user_data.clear()
 
-        if appeal_notification_sent:
-            confirmation = (
-                "✅ <b>Appeal Submitted Successfully!</b>\n\n"
-                f"Appeal ID: <code>{escape(str(appeal_id))}</code>\n"
-                "Status: Pending Review"
-            )
-        else:
-            logger.error(
-                "Appeal %s saved but notifications failed: %s",
-                appeal_id, " | ".join(appeal_delivery_errors)
-            )
-            confirmation = (
-                "⚠️ <b>Appeal Saved, Notification Delayed</b>\n\n"
-                f"Appeal ID: <code>{escape(str(appeal_id))}</code>\n"
-                "Your appeal is saved, but admin/moderator notification "
-                "could not be delivered. Please contact support."
-            )
-
-        await edit_or_reply(query, confirmation, back_keyboard())
-
-    except Exception as exc:
-        logger.exception("Appeal submission failed")
-
-        # Keep the user's appeal details so they can retry after a transient
-        # database/notification problem. Show a useful, non-technical reason.
-        reason = str(exc).strip()
-        if isinstance(exc, (ValueError,)) and reason:
-            alert_text = reason[:180]
-        else:
-            alert_text = "Appeal save nahi ho payi. Please try again or contact support."
-
-        # The callback query was already answered at the start of this
-        # handler, so do not answer it a second time. Keep the confirmation
-        # keyboard visible so the user can retry without re-entering details.
         await edit_or_reply(
             query,
-            f"⚠️ <b>{escape(alert_text)}</b>\n\n"
-            "Your appeal details are still saved here. Please try again.",
-            appeal_confirmation_keyboard()
+            "✅ <b>Appeal Submitted Successfully!</b>\n\n"
+            f"Appeal ID: <code>{escape(str(appeal_id))}</code>\n"
+            "Status: Pending",
+            back_keyboard()
+        )
+
+    except Exception:
+        logger.exception("Appeal submission failed")
+
+        await edit_or_reply(
+            query,
+            "❌ <b>Appeal could not be submitted.</b> Please try again later.",
+            back_keyboard()
         )
 
 
