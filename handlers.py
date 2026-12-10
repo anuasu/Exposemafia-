@@ -164,6 +164,26 @@ async def edit_report_prompt(context, chat_id, text, reply_markup=None):
     return message
 
 
+async def edit_appeal_prompt(context, chat_id, text, reply_markup=None):
+    """Keep all appeal steps in the same bot message/panel."""
+    message_id = context.user_data.get("appeal_prompt_message_id")
+    if message_id:
+        try:
+            return await context.bot.edit_message_text(
+                chat_id=chat_id, message_id=message_id, text=text,
+                reply_markup=reply_markup, parse_mode=ParseMode.HTML,
+                disable_web_page_preview=True
+            )
+        except TelegramError as exc:
+            logger.warning("Could not edit appeal prompt; sending replacement: %s", exc)
+    message = await context.bot.send_message(
+        chat_id=chat_id, text=text, reply_markup=reply_markup,
+        parse_mode=ParseMode.HTML, disable_web_page_preview=True
+    )
+    context.user_data["appeal_prompt_message_id"] = message.message_id
+    return message
+
+
 async def private_only(update):
     if update.effective_chat.type != "private":
         await update.effective_message.reply_text(
@@ -760,16 +780,14 @@ async def start_appeal(update, context):
         )
         return
 
-    context.user_data["appeal_data"] = {
-        "report_id": report_id
-    }
-
+    context.user_data["appeal_data"] = {"report_id": report_id}
+    context.user_data["appeal_prompt_message_id"] = query.message.message_id
     set_state(context, "appeal_description")
 
     await edit_or_reply(
         query,
-        f"<b>Appeal for {escape(report_id)}</b>\n\n"
-        "Apni appeal ka reason explain karein.",
+        f"<b>⚖️ APPEAL — {escape(report_id)}</b>\n\n"
+        "<b>Step 1/2</b> — Apni appeal ka reason isi chat mein message karke bhejein.",
         cancel_keyboard()
     )
 
@@ -788,17 +806,19 @@ async def process_appeal(update, context):
     if state == "appeal_description":
 
         if len(text) < 10:
-            await update.message.reply_text(
-                "Appeal description minimum 10 characters ki honi chahiye."
+            await edit_appeal_prompt(
+                context, update.effective_chat.id,
+                "<b>Step 1/2 — Appeal Reason</b>\n\nReason minimum 10 characters ka hona chahiye. Dobara bhejein.",
+                cancel_keyboard()
             )
             return
 
         data["description"] = text[:3000]
-
         set_state(context, "appeal_link")
-
-        await update.message.reply_text(
-            "Ab apne exposure post ka Telegram link send karein."
+        await edit_appeal_prompt(
+            context, update.effective_chat.id,
+            "<b>⚖️ APPEAL</b>\n\n<b>Step 2/2</b> — Ab apne exposure post ka Telegram link bhejein.",
+            cancel_keyboard()
         )
 
         return
@@ -809,22 +829,22 @@ async def process_appeal(update, context):
             r"^https://t\.me/[A-Za-z0-9_+/=?-]+$",
             text
         ):
-            await update.message.reply_text(
-                "Please valid Telegram post link send karein."
+            await edit_appeal_prompt(
+                context, update.effective_chat.id,
+                "<b>Step 2/2 — Exposure Link</b>\n\nValid Telegram post link bhejein, jaise https://t.me/channel/123",
+                cancel_keyboard()
             )
             return
 
         data["exposure_link"] = text
-
         set_state(context, "appeal_confirm")
-
-        await update.message.reply_text(
-            "<b>Confirm Appeal</b>\n\n"
+        await edit_appeal_prompt(
+            context, update.effective_chat.id,
+            "<b>⚖️ CONFIRM APPEAL</b>\n\n"
             f"<b>Report ID:</b> {escape(data.get('report_id'))}\n"
-            f"<b>Description:</b>\n{escape(data.get('description'))}\n\n"
-            f"<b>Exposure Link:</b> {escape(text)}",
-            reply_markup=appeal_confirmation_keyboard(),
-            parse_mode=ParseMode.HTML
+            f"<b>Reason:</b>\n{escape(data.get('description'))}\n\n"
+            f"<b>Exposure Link:</b> {escape(text)}\n\nSubmit your appeal?",
+            appeal_confirmation_keyboard()
         )
 
 
@@ -849,11 +869,20 @@ async def submit_appeal(update, context):
 
     try:
 
+        required = ("report_id", "description", "exposure_link")
+        missing = [key for key in required if not data.get(key)]
+        if missing:
+            raise ValueError("Appeal session data missing: " + ", ".join(missing))
+
+        # Re-check ownership/status before writing, then create the appeal.
+        report = database.get_report(data["report_id"])
+        if (not report or report.get("reporter_id") != query.from_user.id
+                or report.get("status") != "Approved"):
+            raise ValueError("Report is no longer eligible for appeal.")
+
         appeal_id = database.create_appeal(
-            report_id=data["report_id"],
-            user_id=query.from_user.id,
-            description=data["description"],
-            exposure_link=data["exposure_link"]
+            report_id=data["report_id"], user_id=query.from_user.id,
+            description=data["description"], exposure_link=data["exposure_link"]
         )
 
         try:
@@ -907,12 +936,14 @@ async def submit_appeal(update, context):
             back_keyboard()
         )
 
-    except Exception:
-        logger.exception("Appeal submission failed")
-
+    except Exception as exc:
+        logger.exception("Appeal submission failed for user=%s report=%s: %s",
+                         query.from_user.id, data.get("report_id"), exc)
         await edit_or_reply(
             query,
-            "❌ <b>Appeal could not be submitted.</b> Please try again later.",
+            "❌ <b>Appeal could not be submitted.</b>\n\n"
+            "Your appeal was not confirmed. Please restart the appeal. "
+            "If this continues, contact the admins with your Report ID.",
             back_keyboard()
         )
 
