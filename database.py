@@ -1111,6 +1111,23 @@ def create_appeal(
 # APPEAL FETCH
 # ==========================================
 
+def get_pending_appeals():
+    """Return pending appeals using their public appeal_id (for callback data)."""
+    conn = get_connection()
+    try:
+        rows = conn.execute(
+            """
+            SELECT *
+            FROM appeals
+            WHERE status = 'Pending'
+            ORDER BY id DESC
+            """
+        ).fetchall()
+        return [dict(row) for row in rows]
+    finally:
+        conn.close()
+
+
 def get_appeal(appeal_id):
 
     conn = get_connection()
