@@ -99,15 +99,15 @@ def admin_keyboard(super_admin=False):
                 callback_data="appeal_management"
             )
         ],
-    ]
-
-    if super_admin:
-        rows.append([
+        [
             InlineKeyboardButton(
                 "📢 Broadcast",
                 callback_data="broadcast_menu"
             )
-        ])
+        ],
+    ]
+
+    if super_admin:
 
         rows.extend([
             [
@@ -714,7 +714,7 @@ async def broadcast_menu(update, context):
     query = update.callback_query
     await query.answer()
 
-    if not is_super_admin(query.from_user.id):
+    if not is_admin(query.from_user.id):
         await deny(query)
         return
 
@@ -731,7 +731,7 @@ async def broadcast_menu(update, context):
 
 async def receive_broadcast(update, context):
 
-    if not is_super_admin(update.effective_user.id):
+    if not is_admin(update.effective_user.id):
         return
 
     if context.user_data.get("admin_state") != "broadcast_message":
@@ -776,7 +776,7 @@ async def confirm_broadcast(update, context):
     query = update.callback_query
     await query.answer()
 
-    if not is_super_admin(query.from_user.id):
+    if not is_admin(query.from_user.id):
         await deny(query)
         return
 
@@ -1374,9 +1374,10 @@ async def set_banner(update, context):
         "exposure",
         "appeal"
     }:
-        await query.answer(
-            "Invalid banner type.",
-            show_alert=True
+        await show_admin_message(
+            query,
+            "⚠️ Invalid banner type.",
+            admin_back_keyboard()
         )
         return
 
@@ -1413,11 +1414,11 @@ async def remove_banner(update, context):
         "appeal"
     }:
 
-        await query.answer(
-            "Invalid banner type.",
-            show_alert=True
+        await show_admin_message(
+            query,
+            "⚠️ Invalid banner type.",
+            admin_back_keyboard()
         )
-
         return
 
     try:
