@@ -3,7 +3,7 @@ import html
 import re
 import sqlite3
 
-from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup
+from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup, InputMediaPhoto
 from telegram.constants import ParseMode
 from telegram.error import TelegramError
 from telegram.ext import (
@@ -65,11 +65,11 @@ def skip_keyboard():
 def currency_keyboard():
     return InlineKeyboardMarkup([
         [
-            InlineKeyboardButton("INR", callback_data="currency_INR", style="primary"),
+            InlineKeyboardButton("INR", callback_data="currency_INR", style="success"),
             InlineKeyboardButton("USD", callback_data="currency_USD", style="success"),
         ],
         [
-            InlineKeyboardButton("USDT", callback_data="currency_USDT", style="primary"),
+            InlineKeyboardButton("USDT", callback_data="currency_USDT", style="success"),
             InlineKeyboardButton("EUR", callback_data="currency_EUR", style="success"),
         ],
         [
@@ -246,24 +246,40 @@ async def check_membership(user_id, context):
 # =====================================================
 
 async def show_main_menu(update, context):
-
+    """Show or update the welcome panel in the existing message whenever possible."""
     user = update.effective_user
-
     text = (
         f"Welcome <b>{escape(user.first_name)}</b>!\n\n"
         "<b>Expose Mafia</b>\n"
         "Select an option below."
     )
-
     banner = database.get_banner("welcome") or getattr(config, "WELCOME_BANNER", "")
+    keyboard = keyboards.main_menu_keyboard()
 
-    # When returning through an inline Back button, remove the previous page
-    # and send a fresh welcome banner with the main menu keyboard.
     if update.callback_query:
+        query = update.callback_query
+        message = query.message
         try:
-            await update.callback_query.message.delete()
+            if banner:
+                await message.edit_media(
+                    media=InputMediaPhoto(
+                        media=banner,
+                        caption=text,
+                        parse_mode=ParseMode.HTML,
+                    ),
+                    reply_markup=keyboard,
+                )
+            else:
+                await message.edit_text(
+                    text=text,
+                    reply_markup=keyboard,
+                    parse_mode=ParseMode.HTML,
+                    disable_web_page_preview=True,
+                )
+            return
         except TelegramError:
-            logger.warning("Could not delete previous public menu message.")
+            logger.exception("Could not update the existing welcome panel")
+            # Fallback only when Telegram cannot edit the existing message.
 
     if banner:
         try:
@@ -272,7 +288,7 @@ async def show_main_menu(update, context):
                 photo=banner,
                 caption=text,
                 parse_mode=ParseMode.HTML,
-                reply_markup=keyboards.main_menu_keyboard()
+                reply_markup=keyboard,
             )
             return
         except TelegramError:
@@ -281,7 +297,7 @@ async def show_main_menu(update, context):
     await context.bot.send_message(
         chat_id=user.id,
         text=text,
-        reply_markup=keyboards.main_menu_keyboard(),
+        reply_markup=keyboard,
         parse_mode=ParseMode.HTML,
     )
 
@@ -577,7 +593,7 @@ async def show_report_confirmation(update, context):
         f"{escape(data.get('currency'))}\n"
         f"<b>Description:</b>\n{escape(data.get('description'))}\n\n"
         f"<b>Proof:</b> {escape(data.get('proof_link'))}\n\n"
-        "Submit karne ke baad report admin review mein jayegi."
+        "After submission, your report will be sent to the administrators for review."
     )
 
     await edit_report_prompt(
@@ -713,7 +729,7 @@ async def submit_report(update, context):
     except Exception:
         logger.exception("Report submission failed")
         await query.message.reply_text(
-            "Report submit nahi ho payi. Please try again later.",
+            "The report could not be submitted. Please try again later.",
             reply_markup=back_keyboard()
         )
 
@@ -738,7 +754,7 @@ async def appeal_menu(update, context):
 
         await edit_or_reply(
             query,
-            "Aapke paas koi eligible approved report nahi hai.",
+            "You do not have any approved reports eligible for an appeal.",
             back_keyboard()
         )
 
@@ -807,7 +823,7 @@ async def start_appeal(update, context):
     await edit_or_reply(
         query,
         f"<b>⚖️ APPEAL — {escape(report_id)}</b>\n\n"
-        "<b>Step 1/2</b> — Apni appeal ka reason isi chat mein message karke bhejein.",
+        "<b>Step 1/2</b> — Send the reason for your appeal in this chat.",
         cancel_keyboard()
     )
 
@@ -828,7 +844,7 @@ async def process_appeal(update, context):
         if len(text) < 10:
             await edit_appeal_prompt(
                 context, update.effective_chat.id,
-                "<b>Step 1/2 — Appeal Reason</b>\n\nReason minimum 10 characters ka hona chahiye. Dobara bhejein.",
+                "<b>Step 1/2 — Appeal Reason</b>\n\nThe reason must contain at least 10 characters. Please try again.",
                 cancel_keyboard()
             )
             return
@@ -837,7 +853,7 @@ async def process_appeal(update, context):
         set_state(context, "appeal_link")
         await edit_appeal_prompt(
             context, update.effective_chat.id,
-            "<b>⚖️ APPEAL</b>\n\n<b>Step 2/2</b> — Ab apne exposure post ka Telegram link bhejein.",
+            "<b>⚖️ APPEAL</b>\n\n<b>Step 2/2</b> — Send the Telegram link to your related post.",
             cancel_keyboard()
         )
 
@@ -851,7 +867,7 @@ async def process_appeal(update, context):
         ):
             await edit_appeal_prompt(
                 context, update.effective_chat.id,
-                "<b>Step 2/2 — Exposure Link</b>\n\nValid Telegram post link bhejein, jaise https://t.me/channel/123",
+                "<b>Step 2/2 — Telegram Link</b>\n\nPlease send a valid Telegram post link, for example: https://t.me/channel/123",
                 cancel_keyboard()
             )
             return
@@ -978,10 +994,11 @@ async def search_scammer(update, context):
     await query.answer()
 
     set_state(context, "search_scammer")
+    context.user_data["search_prompt_message_id"] = query.message.message_id
 
     await edit_or_reply(
         query,
-        "Username ya Telegram Chat ID enter karein.\n\n"
+        "Enter a Telegram username or Chat ID.\n\n"
         "Example: @username",
         cancel_keyboard()
     )
@@ -1041,10 +1058,19 @@ async def process_search(update, context):
 
     if not scammer:
 
-        await update.message.reply_text(
-            "No matching record found.",
-            reply_markup=keyboards.main_menu_keyboard()
-        )
+        message_id = context.user_data.get("search_prompt_message_id")
+        if message_id:
+            await context.bot.edit_message_text(
+                chat_id=update.effective_chat.id,
+                message_id=message_id,
+                text="No matching record found.",
+                reply_markup=back_keyboard(),
+            )
+        else:
+            await update.message.reply_text(
+                "No matching record found.",
+                reply_markup=back_keyboard()
+            )
 
         return
 
@@ -1064,11 +1090,21 @@ async def process_search(update, context):
         "as independent proof of wrongdoing.</i>"
     )
 
-    await update.message.reply_text(
-        result_text,
-        reply_markup=back_keyboard(),
-        parse_mode=ParseMode.HTML
-    )
+    message_id = context.user_data.get("search_prompt_message_id")
+    if message_id:
+        await context.bot.edit_message_text(
+            chat_id=update.effective_chat.id,
+            message_id=message_id,
+            text=result_text,
+            reply_markup=back_keyboard(),
+            parse_mode=ParseMode.HTML,
+        )
+    else:
+        await update.message.reply_text(
+            result_text,
+            reply_markup=back_keyboard(),
+            parse_mode=ParseMode.HTML
+        )
 
 
 # =====================================================
