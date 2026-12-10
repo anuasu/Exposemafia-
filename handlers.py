@@ -1,8 +1,13 @@
 import logging
 import html
 import re
+import math
 
-from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup
+from telegram import (
+    Update,
+    InlineKeyboardButton,
+    InlineKeyboardMarkup
+)
 from telegram.constants import ParseMode
 from telegram.error import TelegramError
 from telegram.ext import (
@@ -10,6 +15,7 @@ from telegram.ext import (
     CommandHandler,
     CallbackQueryHandler,
     MessageHandler,
+    ChatMemberHandler,
     filters,
 )
 
@@ -19,6 +25,8 @@ import keyboards
 
 
 logger = logging.getLogger(__name__)
+
+REPORTS_PER_PAGE = 5
 
 
 # =====================================================
@@ -167,11 +175,6 @@ def appeal_confirmation_keyboard():
 
 
 def normalize_id(value):
-    """
-    Converts moderator/admin database values to integer IDs.
-    Supports integers, dictionaries and SQLite Row objects.
-    """
-
     if value is None:
         return None
 
@@ -185,7 +188,11 @@ def normalize_id(value):
     elif hasattr(value, "keys"):
         keys = value.keys()
 
-        for key in ("user_id", "moderator_id", "chat_id"):
+        for key in (
+            "user_id",
+            "moderator_id",
+            "chat_id"
+        ):
             if key in keys:
                 value = value[key]
                 break
@@ -194,6 +201,42 @@ def normalize_id(value):
         return int(value)
     except (TypeError, ValueError):
         return None
+
+
+def row_value(row, key, default=None):
+    if row is None:
+        return default
+
+    try:
+        value = row.get(key, default)
+    except AttributeError:
+        try:
+            value = row[key]
+        except (KeyError, IndexError, TypeError):
+            value = default
+
+    return default if value is None else value
+
+
+def get_report_id(report):
+    return (
+        row_value(report, "report_id")
+        or row_value(report, "id")
+        or "N/A"
+    )
+
+
+def get_reporter_name(user):
+    if not user:
+        return "Unknown"
+
+    first_name = row_value(user, "first_name", "")
+    username = row_value(user, "username")
+
+    if username:
+        return f"{first_name or 'User'} (@{username})"
+
+    return first_name or "Unknown"
 
 
 # =====================================================
@@ -205,11 +248,6 @@ async def edit_or_reply(
     text,
     reply_markup=None
 ):
-    """
-    Edits the existing bot message.
-    Supports normal messages and photo captions.
-    """
-
     try:
 
         if query.message.photo:
@@ -260,10 +298,6 @@ async def edit_saved_prompt(
     reply_markup=None,
     is_photo=False
 ):
-    """
-    Edits the saved report/appeal panel.
-    Sends a replacement only if editing fails.
-    """
 
     if message_id:
 
@@ -426,7 +460,6 @@ async def check_membership(user_id, context):
             )
 
             if member.status in ["left", "kicked"]:
-
                 return False
 
         except TelegramError:
@@ -455,7 +488,6 @@ async def show_main_menu(update, context):
         "Select an option below."
     )
 
-    # Callback par existing panel edit hoga.
     if update.callback_query:
 
         await edit_or_reply(
@@ -518,14 +550,10 @@ async def start(update, context):
 
     if not joined:
 
-        text = (
+        await update.message.reply_text(
             "<b>Welcome to Expose Mafia!</b>\n\n"
             "Please join all required channels and groups "
-            "to continue."
-        )
-
-        await update.message.reply_text(
-            text,
+            "to continue.",
             reply_markup=keyboards.force_join_keyboard(),
             parse_mode=ParseMode.HTML
         )
@@ -643,7 +671,6 @@ async def create_report(update, context):
     await query.answer()
 
     context.user_data.clear()
-
     context.user_data["report_data"] = {}
 
     context.user_data["report_prompt_message_id"] = (
@@ -690,8 +717,6 @@ async def process_report(update, context):
 
     chat_id = update.effective_chat.id
 
-    # USERNAME
-
     if state == "username":
 
         username = text.lstrip("@")
@@ -713,10 +738,7 @@ async def process_report(update, context):
 
         data["scammer_username"] = username
 
-        set_state(
-            context,
-            "chat_id"
-        )
+        set_state(context, "chat_id")
 
         await edit_report_prompt(
             context,
@@ -727,8 +749,6 @@ async def process_report(update, context):
         )
 
         return
-
-    # CHAT ID
 
     if state == "chat_id":
 
@@ -753,10 +773,7 @@ async def process_report(update, context):
 
             return
 
-        set_state(
-            context,
-            "display_name"
-        )
+        set_state(context, "display_name")
 
         await edit_report_prompt(
             context,
@@ -767,8 +784,6 @@ async def process_report(update, context):
         )
 
         return
-
-    # DISPLAY NAME
 
     if state == "display_name":
 
@@ -785,10 +800,7 @@ async def process_report(update, context):
 
         data["scammer_name"] = text[:100]
 
-        set_state(
-            context,
-            "amount"
-        )
+        set_state(context, "amount")
 
         await edit_report_prompt(
             context,
@@ -799,8 +811,6 @@ async def process_report(update, context):
         )
 
         return
-
-    # AMOUNT
 
     if state == "amount":
 
@@ -827,10 +837,7 @@ async def process_report(update, context):
 
             return
 
-        set_state(
-            context,
-            "currency"
-        )
+        set_state(context, "currency")
 
         await edit_report_prompt(
             context,
@@ -841,8 +848,6 @@ async def process_report(update, context):
         )
 
         return
-
-    # DESCRIPTION
 
     if state == "description":
 
@@ -860,10 +865,7 @@ async def process_report(update, context):
 
         data["description"] = text[:3000]
 
-        set_state(
-            context,
-            "proof_link"
-        )
+        set_state(context, "proof_link")
 
         await edit_report_prompt(
             context,
@@ -874,8 +876,6 @@ async def process_report(update, context):
         )
 
         return
-
-    # PROOF LINK
 
     if state == "proof_link":
 
@@ -896,10 +896,7 @@ async def process_report(update, context):
 
         data["proof_link"] = text
 
-        set_state(
-            context,
-            "confirm"
-        )
+        set_state(context, "confirm")
 
         await show_report_confirmation(
             update,
@@ -935,10 +932,7 @@ async def skip_field(update, context):
 
     data["scammer_username"] = None
 
-    set_state(
-        context,
-        "chat_id"
-    )
+    set_state(context, "chat_id")
 
     await edit_report_prompt(
         context,
@@ -998,10 +992,7 @@ async def select_currency(update, context):
 
     data["currency"] = currency
 
-    set_state(
-        context,
-        "description"
-    )
+    set_state(context, "description")
 
     await edit_report_prompt(
         context,
@@ -1050,6 +1041,117 @@ async def show_report_confirmation(update, context):
 
 
 # =====================================================
+# REPORT REVIEWER NOTIFICATIONS
+# =====================================================
+
+async def notify_report_reviewers(
+    context,
+    report,
+    data,
+    user,
+    report_id
+):
+
+    username = (
+        data.get("scammer_username")
+        or "Not provided"
+    )
+
+    text = (
+        "🆕 <b>NEW REPORT SUBMITTED</b>\n\n"
+        f"<b>Report ID:</b> <code>{escape(report_id)}</code>\n"
+        f"<b>Reporter:</b> {escape(user.full_name)}\n"
+        f"<b>Reporter ID:</b> <code>{user.id}</code>\n\n"
+        f"<b>Reported Username:</b> {escape(username)}\n"
+        f"<b>Reported Chat ID:</b> "
+        f"<code>{escape(data.get('scammer_chat_id'))}</code>\n"
+        f"<b>Display Name:</b> {escape(data.get('scammer_name'))}\n"
+        f"<b>Amount:</b> {escape(data.get('amount'))} "
+        f"{escape(data.get('currency'))}\n\n"
+        f"<b>Description:</b>\n{escape(data.get('description'))}\n\n"
+        f"<b>Proof Link:</b> {escape(data.get('proof_link'))}\n\n"
+        "<b>Status:</b> ⏳ Pending Approval"
+    )
+
+    notification_keyboard = (
+        keyboards.admin_report_notification_keyboard(report)
+    )
+
+    destinations = []
+
+    log_channel = getattr(
+        config,
+        "ADMIN_LOG_CHANNEL_ID",
+        None
+    )
+
+    if log_channel:
+        destinations.append(log_channel)
+
+    destinations.extend(
+        getattr(config, "SUPER_ADMIN_IDS", [])
+    )
+
+    try:
+
+        moderators = database.get_all_moderators() or []
+
+        for moderator in moderators:
+
+            moderator_id = normalize_id(moderator)
+
+            if moderator_id is not None:
+                destinations.append(moderator_id)
+
+    except Exception:
+
+        logger.exception(
+            "Could not fetch moderators for report notification."
+        )
+
+    unique_destinations = []
+    seen = set()
+
+    for destination in destinations:
+
+        normalized = normalize_id(destination)
+
+        if normalized is None:
+            continue
+
+        if normalized in seen:
+            continue
+
+        seen.add(normalized)
+        unique_destinations.append(normalized)
+
+    successful = 0
+
+    for destination in unique_destinations:
+
+        try:
+
+            await context.bot.send_message(
+                chat_id=destination,
+                text=text,
+                reply_markup=notification_keyboard,
+                parse_mode=ParseMode.HTML,
+                disable_web_page_preview=True
+            )
+
+            successful += 1
+
+        except TelegramError:
+
+            logger.exception(
+                "Report notification failed for destination %s",
+                destination
+            )
+
+    return successful
+
+
+# =====================================================
 # SUBMIT REPORT
 # =====================================================
 
@@ -1086,9 +1188,7 @@ async def submit_report(update, context):
             proof_link=data.get("proof_link")
         )
 
-        report = database.get_report(
-            report_id
-        )
+        report = database.get_report(report_id)
 
         if not report:
 
@@ -1096,102 +1196,17 @@ async def submit_report(update, context):
                 f"Report {report_id} could not be fetched."
             )
 
-        username = (
-            data.get("scammer_username")
-            or "Not provided"
+        successful = await notify_report_reviewers(
+            context=context,
+            report=report,
+            data=data,
+            user=query.from_user,
+            report_id=report_id
         )
-
-        log_text = (
-            "🆕 <b>NEW REPORT SUBMITTED</b>\n\n"
-            f"<b>Report ID:</b> <code>{escape(report_id)}</code>\n"
-            f"<b>Reporter:</b> {escape(query.from_user.full_name)}\n"
-            f"<b>Reporter ID:</b> <code>{query.from_user.id}</code>\n\n"
-            f"<b>Reported Username:</b> {escape(username)}\n"
-            f"<b>Reported Chat ID:</b> "
-            f"<code>{escape(data.get('scammer_chat_id'))}</code>\n"
-            f"<b>Display Name:</b> {escape(data.get('scammer_name'))}\n"
-            f"<b>Amount:</b> {escape(data.get('amount'))} "
-            f"{escape(data.get('currency'))}\n\n"
-            f"<b>Description:</b>\n{escape(data.get('description'))}\n\n"
-            f"<b>Proof Link:</b> {escape(data.get('proof_link'))}\n\n"
-            "<b>Status:</b> ⏳ Pending Approval"
-        )
-
-        notification_sent = False
-
-        destinations = []
-
-        log_channel = getattr(
-            config,
-            "ADMIN_LOG_CHANNEL_ID",
-            None
-        )
-
-        if log_channel:
-            destinations.append(log_channel)
-
-        if not destinations:
-
-            destinations.extend(
-                getattr(config, "SUPER_ADMIN_IDS", [])
-            )
-
-        for destination in dict.fromkeys(destinations):
-
-            try:
-
-                await context.bot.send_message(
-                    chat_id=destination,
-                    text=log_text,
-                    reply_markup=keyboards.admin_report_notification_keyboard(
-                        report
-                    ),
-                    parse_mode=ParseMode.HTML,
-                    disable_web_page_preview=True
-                )
-
-                notification_sent = True
-
-            except TelegramError:
-
-                logger.exception(
-                    "Report notification failed for %s",
-                    destination
-                )
-
-        # If log channel delivery failed, notify Super Admins.
-        if not notification_sent:
-
-            for admin_id in getattr(
-                config,
-                "SUPER_ADMIN_IDS",
-                []
-            ):
-
-                try:
-
-                    await context.bot.send_message(
-                        chat_id=admin_id,
-                        text=log_text,
-                        reply_markup=keyboards.admin_report_notification_keyboard(
-                            report
-                        ),
-                        parse_mode=ParseMode.HTML,
-                        disable_web_page_preview=True
-                    )
-
-                    notification_sent = True
-
-                except TelegramError:
-
-                    logger.exception(
-                        "Report notification failed for admin %s",
-                        admin_id
-                    )
 
         context.user_data.clear()
 
-        if notification_sent:
+        if successful:
 
             confirmation = (
                 "✅ <b>Report Submitted Successfully!</b>\n\n"
@@ -1205,7 +1220,7 @@ async def submit_report(update, context):
                 "⚠️ <b>Report Saved, Notification Delayed</b>\n\n"
                 f"Report ID: <code>{escape(report_id)}</code>\n"
                 "Your report is saved as Pending Approval, "
-                "but the admin notification could not be delivered."
+                "but reviewer notifications could not be delivered."
             )
 
         await edit_or_reply(
@@ -1245,7 +1260,7 @@ async def appeal_menu(update, context):
     approved = [
         report
         for report in reports
-        if report.get("status") == "Approved"
+        if row_value(report, "status") == "Approved"
     ]
 
     if not approved:
@@ -1262,10 +1277,12 @@ async def appeal_menu(update, context):
 
     for report in approved:
 
+        report_id = get_report_id(report)
+
         rows.append([
             InlineKeyboardButton(
-                f"⚖️ Appeal {report.get('report_id')}",
-                callback_data=f"appeal_{report.get('report_id')}"
+                f"⚖️ Appeal {report_id}",
+                callback_data=f"appeal_{report_id}"
             )
         ])
 
@@ -1297,9 +1314,7 @@ async def start_appeal(update, context):
         1
     )
 
-    report = database.get_report(
-        report_id
-    )
+    report = database.get_report(report_id)
 
     if not report:
 
@@ -1310,7 +1325,7 @@ async def start_appeal(update, context):
 
         return
 
-    if report.get("reporter_id") != query.from_user.id:
+    if row_value(report, "reporter_id") != query.from_user.id:
 
         await query.answer(
             "You can only appeal your own report.",
@@ -1319,7 +1334,7 @@ async def start_appeal(update, context):
 
         return
 
-    if report.get("status") != "Approved":
+    if row_value(report, "status") != "Approved":
 
         await query.answer(
             "Only approved reports can be appealed.",
@@ -1344,10 +1359,7 @@ async def start_appeal(update, context):
         bool(query.message.photo)
     )
 
-    set_state(
-        context,
-        "appeal_description"
-    )
+    set_state(context, "appeal_description")
 
     await edit_appeal_prompt(
         context,
@@ -1394,10 +1406,7 @@ async def process_appeal(update, context):
 
         data["description"] = text[:3000]
 
-        set_state(
-            context,
-            "appeal_link"
-        )
+        set_state(context, "appeal_link")
 
         await edit_appeal_prompt(
             context,
@@ -1421,8 +1430,7 @@ async def process_appeal(update, context):
                 context,
                 chat_id,
                 "<b>Step 2/2 — Exposure Link</b>\n\n"
-                "Valid Telegram post link bhejein.\n"
-                "Example: https://t.me/channel/123",
+                "Valid Telegram post link bhejein.",
                 cancel_keyboard()
             )
 
@@ -1430,10 +1438,7 @@ async def process_appeal(update, context):
 
         data["exposure_link"] = text
 
-        set_state(
-            context,
-            "appeal_confirm"
-        )
+        set_state(context, "appeal_confirm")
 
         await edit_appeal_prompt(
             context,
@@ -1475,8 +1480,6 @@ async def notify_appeal_reviewers(
 
     destinations = []
 
-    # Admin Log Channel
-
     log_channel = getattr(
         config,
         "ADMIN_LOG_CHANNEL_ID",
@@ -1486,13 +1489,9 @@ async def notify_appeal_reviewers(
     if log_channel:
         destinations.append(log_channel)
 
-    # Super Admins
-
     destinations.extend(
         getattr(config, "SUPER_ADMIN_IDS", [])
     )
-
-    # Moderators
 
     try:
 
@@ -1502,7 +1501,7 @@ async def notify_appeal_reviewers(
 
             moderator_id = normalize_id(moderator)
 
-            if moderator_id:
+            if moderator_id is not None:
                 destinations.append(moderator_id)
 
     except Exception:
@@ -1511,15 +1510,15 @@ async def notify_appeal_reviewers(
             "Could not fetch moderators for appeal notification."
         )
 
-    # Remove duplicates
-
-    destinations = list(
-        dict.fromkeys(destinations)
-    )
+    unique_destinations = list(dict.fromkeys(
+        normalize_id(item)
+        for item in destinations
+        if normalize_id(item) is not None
+    ))
 
     successful = 0
 
-    for destination in destinations:
+    for destination in unique_destinations:
 
         try:
 
@@ -1533,17 +1532,10 @@ async def notify_appeal_reviewers(
 
             successful += 1
 
-            logger.info(
-                "Appeal %s notification sent to %s",
-                appeal_id,
-                destination
-            )
-
         except TelegramError:
 
             logger.exception(
-                "Appeal %s notification failed for %s",
-                appeal_id,
+                "Appeal notification failed for %s",
                 destination
             )
 
@@ -1578,13 +1570,7 @@ async def submit_appeal(update, context):
         "exposure_link"
     ]
 
-    missing = [
-        key
-        for key in required
-        if not data.get(key)
-    ]
-
-    if missing:
+    if any(not data.get(key) for key in required):
 
         await query.answer(
             "Appeal information is incomplete.",
@@ -1599,8 +1585,8 @@ async def submit_appeal(update, context):
 
     if (
         not report
-        or report.get("reporter_id") != query.from_user.id
-        or report.get("status") != "Approved"
+        or row_value(report, "reporter_id") != query.from_user.id
+        or row_value(report, "status") != "Approved"
     ):
 
         await query.answer(
@@ -1644,8 +1630,7 @@ async def submit_appeal(update, context):
                 "⚠️ <b>APPEAL SAVED</b>\n\n"
                 f"<b>Appeal ID:</b> <code>{escape(appeal_id)}</code>\n"
                 "<b>Status:</b> Pending\n\n"
-                "Your appeal has been saved, but reviewer notifications "
-                "could not be delivered. Please contact the bot support team."
+                "Reviewer notifications could not be delivered."
             )
 
         await edit_or_reply(
@@ -1694,10 +1679,7 @@ async def search_scammer(update, context):
 
     await query.answer()
 
-    set_state(
-        context,
-        "search_scammer"
-    )
+    set_state(context, "search_scammer")
 
     await edit_or_reply(
         query,
@@ -1760,9 +1742,7 @@ async def process_search(update, context):
                 username
             ):
 
-                scammer = search_by_username(
-                    username
-                )
+                scammer = search_by_username(username)
 
     except Exception:
 
@@ -1781,7 +1761,9 @@ async def process_search(update, context):
 
     reports = database.get_scammer_reports(
         scammer["id"]
-    )
+    ) or []
+
+    context.user_data["last_scammer_id"] = scammer["id"]
 
     username = scammer.get("username") or "Not provided"
 
@@ -1792,15 +1774,244 @@ async def process_search(update, context):
         f"<b>Approved Reports:</b> "
         f"{escape(scammer.get('total_approved_reports', 0))}\n"
         f"<b>YD Score:</b> {escape(scammer.get('yd_score', 0))}\n"
-        f"<b>Total Records:</b> {len(reports)}\n\n"
-        "<i>These are user-submitted reports and should not be "
-        "treated as independent proof of wrongdoing.</i>"
+        f"<b>Total Reports:</b> {len(reports)}\n\n"
+        "<i>Reports are user-submitted allegations and are not "
+        "independent proof of wrongdoing.</i>"
     )
+
+    markup = InlineKeyboardMarkup([
+        [
+            InlineKeyboardButton(
+                "📂 Show All Reports",
+                callback_data=f"show_scam_reports:{scammer['id']}:0",
+                style="primary"
+            )
+        ],
+        [
+            InlineKeyboardButton(
+                "❌ Cancel",
+                callback_data="back_to_menu",
+                style="danger"
+            )
+        ]
+    ])
 
     await update.message.reply_text(
         result_text,
-        reply_markup=back_keyboard(),
-        parse_mode=ParseMode.HTML
+        reply_markup=markup,
+        parse_mode=ParseMode.HTML,
+        disable_web_page_preview=True
+    )
+
+
+# =====================================================
+# SHOW ALL REPORTS
+# =====================================================
+
+async def show_all_scammer_reports(update, context):
+
+    query = update.callback_query
+
+    await query.answer()
+
+    try:
+
+        _, scammer_id, page = query.data.split(":")
+
+        scammer_id = int(scammer_id)
+        page = int(page)
+
+    except (ValueError, TypeError):
+
+        await query.answer(
+            "Invalid page request.",
+            show_alert=True
+        )
+
+        return
+
+    scammer = database.get_scammer(scammer_id)
+
+    if not scammer:
+
+        await edit_or_reply(
+            query,
+            "No matching record found.",
+            back_keyboard()
+        )
+
+        return
+
+    reports = database.get_scammer_reports(
+        scammer_id
+    ) or []
+
+    if not reports:
+
+        await edit_or_reply(
+            query,
+            "<b>📂 ALL REPORTS</b>\n\n"
+            "No reports found for this user.",
+            back_keyboard()
+        )
+
+        return
+
+    total = len(reports)
+    total_pages = max(
+        1,
+        math.ceil(total / REPORTS_PER_PAGE)
+    )
+
+    page = max(
+        0,
+        min(page, total_pages - 1)
+    )
+
+    start_index = page * REPORTS_PER_PAGE
+
+    page_reports = reports[
+        start_index:start_index + REPORTS_PER_PAGE
+    ]
+
+    username = row_value(
+        scammer,
+        "username",
+        "Not provided"
+    )
+
+    text = (
+        "<b>📂 ALL REPORTS</b>\n"
+        f"<b>User:</b> {escape(username)}\n"
+        f"<b>Total Reports:</b> {total}\n"
+        f"<b>Page:</b> {page + 1}/{total_pages}\n\n"
+    )
+
+    for index, report in enumerate(
+        page_reports,
+        start=start_index + 1
+    ):
+
+        report_id = get_report_id(report)
+
+        reporter_id = row_value(
+            report,
+            "reporter_id"
+        )
+
+        reporter = None
+
+        if reporter_id is not None:
+
+            try:
+
+                reporter = database.get_user(
+                    reporter_id
+                )
+
+            except Exception:
+
+                logger.exception(
+                    "Could not fetch reporter %s",
+                    reporter_id
+                )
+
+        reporter_name = get_reporter_name(reporter)
+
+        created_at = row_value(
+            report,
+            "created_at",
+            "N/A"
+        )
+
+        status = row_value(
+            report,
+            "status",
+            "Pending Approval"
+        )
+
+        proof_link = row_value(
+            report,
+            "proof_link",
+            "Not provided"
+        )
+
+        description = row_value(
+            report,
+            "description",
+            "Not provided"
+        )
+
+        amount = row_value(
+            report,
+            "amount",
+            "N/A"
+        )
+
+        currency = row_value(
+            report,
+            "currency",
+            ""
+        )
+
+        text += (
+            f"<b>{index}. Report ID:</b> "
+            f"<code>{escape(report_id)}</code>\n"
+            f"<b>Date:</b> {escape(created_at)}\n"
+            f"<b>Reporter:</b> {escape(reporter_name)}\n"
+            f"<b>Reporter ID:</b> <code>{escape(reporter_id)}</code>\n"
+            f"<b>Status:</b> {escape(status)}\n"
+            f"<b>Amount:</b> {escape(amount)} {escape(currency)}\n"
+            f"<b>Description:</b> {escape(description)}\n"
+            f"<b>Proof:</b> {escape(proof_link)}\n\n"
+            "━━━━━━━━━━━━━━━━━━\n\n"
+        )
+
+    rows = []
+
+    navigation = []
+
+    if page > 0:
+
+        navigation.append(
+            InlineKeyboardButton(
+                "⬅️ Previous",
+                callback_data=(
+                    f"show_scam_reports:{scammer_id}:{page - 1}"
+                )
+            )
+        )
+
+    if page < total_pages - 1:
+
+        navigation.append(
+            InlineKeyboardButton(
+                "Next ➡️",
+                callback_data=(
+                    f"show_scam_reports:{scammer_id}:{page + 1}"
+                )
+            )
+        )
+
+    if navigation:
+        rows.append(navigation)
+
+    rows.append([
+        InlineKeyboardButton(
+            "❌ Cancel",
+            callback_data="back_to_menu",
+            style="danger"
+        )
+    ])
+
+    # Keep the Telegram message within its size limit.
+    if len(text) > 3900:
+        text = text[:3800] + "\n\n<i>Page content shortened.</i>"
+
+    await edit_or_reply(
+        query,
+        text,
+        InlineKeyboardMarkup(rows)
     )
 
 
@@ -1844,11 +2055,113 @@ async def add_to_group(update, context):
 
     await query.answer()
 
+    bot_username = getattr(
+        config,
+        "BOT_USERNAME",
+        "sfmafiabot"
+    ).lstrip("@")
+
+    add_group_url = (
+        f"https://t.me/{bot_username}?startgroup=true"
+    )
+
+    markup = InlineKeyboardMarkup([
+        [
+            InlineKeyboardButton(
+                "➕ ADD BOT TO GROUP",
+                url=add_group_url,
+                style="success"
+            )
+        ],
+        [
+            InlineKeyboardButton(
+                "⬅️ Back to Menu",
+                callback_data="back_to_menu"
+            )
+        ]
+    ])
+
     await edit_or_reply(
         query,
-        "Join our official community:",
-        keyboards.add_to_group_keyboard()
+        "<b>👥 ADD EXPOSE MAFIA TO YOUR GROUP</b>\n\n"
+        "Use the button below to select a Telegram group "
+        "and add the bot.\n\n"
+        "Make sure the bot has the permissions required "
+        "for your intended group features.",
+        markup
     )
+
+
+# =====================================================
+# GROUP REGISTRATION
+# =====================================================
+
+async def track_group_membership(update, context):
+
+    member_update = update.my_chat_member
+
+    if not member_update:
+        return
+
+    chat = member_update.chat
+
+    if chat.type not in ["group", "supergroup"]:
+        return
+
+    old_status = member_update.old_chat_member.status
+    new_status = member_update.new_chat_member.status
+
+    active_statuses = [
+        "member",
+        "administrator"
+    ]
+
+    if new_status not in active_statuses:
+        return
+
+    if old_status in active_statuses:
+        return
+
+    group_link = ""
+
+    try:
+
+        full_chat = await context.bot.get_chat(
+            chat.id
+        )
+
+        group_link = (
+            getattr(full_chat, "invite_link", None)
+            or ""
+        )
+
+    except TelegramError:
+
+        logger.warning(
+            "Could not retrieve group link for %s",
+            chat.id
+        )
+
+    try:
+
+        database.add_group(
+            group_id=chat.id,
+            group_name=chat.title or "Unknown Group",
+            group_link=group_link
+        )
+
+        logger.info(
+            "Group registered: %s (%s)",
+            chat.title,
+            chat.id
+        )
+
+    except Exception:
+
+        logger.exception(
+            "Could not save group %s",
+            chat.id
+        )
 
 
 # =====================================================
@@ -1988,6 +2301,13 @@ def register_handlers(application):
 
     application.add_handler(
         CallbackQueryHandler(
+            show_all_scammer_reports,
+            pattern=r"^show_scam_reports:\d+:\d+$"
+        )
+    )
+
+    application.add_handler(
+        CallbackQueryHandler(
             public_statistics,
             pattern=r"^public_statistics$"
         )
@@ -2011,6 +2331,13 @@ def register_handlers(application):
         CallbackQueryHandler(
             cancel,
             pattern=r"^cancel$"
+        )
+    )
+
+    application.add_handler(
+        ChatMemberHandler(
+            track_group_membership,
+            ChatMemberHandler.MY_CHAT_MEMBER
         )
     )
 
