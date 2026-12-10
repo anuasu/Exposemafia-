@@ -3,7 +3,7 @@ import html
 import re
 import sqlite3
 
-from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup, InputMediaPhoto
+from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup, InputMediaPhoto, ReplyKeyboardRemove
 from telegram.constants import ParseMode
 from telegram.error import TelegramError
 from telegram.ext import (
@@ -154,32 +154,21 @@ def appeal_confirmation_keyboard():
     ])
 
 
-async def edit_or_reply(query, text, reply_markup=None):
+async def edit_message_panel(bot, chat_id, message_id, text, reply_markup=None):
+    """Update the existing bot panel; never create a replacement message."""
+    # The welcome panel is usually a photo with a caption. Try caption first,
+    # then text for panels that are already plain text messages.
     try:
-        await query.edit_message_text(
-            text=text,
+        return await bot.edit_message_caption(
+            chat_id=chat_id,
+            message_id=message_id,
+            caption=text,
             reply_markup=reply_markup,
             parse_mode=ParseMode.HTML,
-            disable_web_page_preview=True
         )
     except TelegramError:
-        await query.message.reply_text(
-            text=text,
-            reply_markup=reply_markup,
-            parse_mode=ParseMode.HTML,
-            disable_web_page_preview=True
-        )
-
-
-
-
-async def edit_report_prompt(context, chat_id, text, reply_markup=None):
-    """Edit the same bot message throughout the report wizard."""
-    message_id = context.user_data.get("report_prompt_message_id")
-
-    if message_id:
         try:
-            return await context.bot.edit_message_text(
+            return await bot.edit_message_text(
                 chat_id=chat_id,
                 message_id=message_id,
                 text=text,
@@ -187,40 +176,46 @@ async def edit_report_prompt(context, chat_id, text, reply_markup=None):
                 parse_mode=ParseMode.HTML,
                 disable_web_page_preview=True,
             )
-        except TelegramError as exc:
-            # If the old prompt was deleted or is no longer editable,
-            # create one replacement and remember its ID.
-            logger.warning("Could not edit report prompt; sending replacement: %s", exc)
+        except TelegramError:
+            logger.exception(
+                "Could not edit existing bot panel chat_id=%s message_id=%s",
+                chat_id, message_id
+            )
+            return None
 
-    message = await context.bot.send_message(
-        chat_id=chat_id,
-        text=text,
-        reply_markup=reply_markup,
-        parse_mode=ParseMode.HTML,
-        disable_web_page_preview=True,
+
+async def edit_or_reply(query, text, reply_markup=None):
+    """Edit the callback's current message instead of sending a new one."""
+    return await edit_message_panel(
+        query.get_bot(),
+        query.message.chat_id,
+        query.message.message_id,
+        text,
+        reply_markup,
     )
-    context.user_data["report_prompt_message_id"] = message.message_id
-    return message
+
+
+async def edit_report_prompt(context, chat_id, text, reply_markup=None):
+    """Keep every report step inside the original welcome/menu message."""
+    message_id = context.user_data.get("report_prompt_message_id")
+    if not message_id:
+        logger.error("Report panel message ID is missing; refusing to send a new prompt")
+        return None
+    return await edit_message_panel(
+        context.bot, chat_id, message_id, text, reply_markup
+    )
 
 
 async def edit_appeal_prompt(context, chat_id, text, reply_markup=None):
-    """Keep all appeal steps in the same bot message/panel."""
+    """Keep every appeal step inside the original welcome/menu message."""
     message_id = context.user_data.get("appeal_prompt_message_id")
-    if message_id:
-        try:
-            return await context.bot.edit_message_text(
-                chat_id=chat_id, message_id=message_id, text=text,
-                reply_markup=reply_markup, parse_mode=ParseMode.HTML,
-                disable_web_page_preview=True
-            )
-        except TelegramError as exc:
-            logger.warning("Could not edit appeal prompt; sending replacement: %s", exc)
-    message = await context.bot.send_message(
-        chat_id=chat_id, text=text, reply_markup=reply_markup,
-        parse_mode=ParseMode.HTML, disable_web_page_preview=True
+    if not message_id:
+        logger.error("Appeal panel message ID is missing; refusing to send a new prompt")
+        return None
+    return await edit_message_panel(
+        context.bot, chat_id, message_id, text, reply_markup
     )
-    context.user_data["appeal_prompt_message_id"] = message.message_id
-    return message
+
 
 
 async def private_only(update):
@@ -288,8 +283,7 @@ async def show_main_menu(update, context):
     """Show or update the welcome panel in the existing message whenever possible."""
     user = update.effective_user
     text = (
-        f"Welcome <b>{escape(user.first_name)}</b>!\n\n"
-        "<b>Expose Mafia</b>\n"
+        "<b>EXPOSE MAFIA</b>\n"
         "Select an option below."
     )
     banner = database.get_banner("welcome") or getattr(config, "WELCOME_BANNER", "")
@@ -345,6 +339,13 @@ async def start(update, context):
 
     if not await private_only(update):
         return
+
+    # Remove any old persistent reply keyboard (for example, old admin
+    # panel buttons) before showing the current inline menu.
+    await update.effective_message.reply_text(
+        "⁠",
+        reply_markup=ReplyKeyboardRemove()
+    )
 
     user = update.effective_user
 
@@ -431,10 +432,12 @@ async def cancel(update, context):
         )
 
     elif update.message:
-        await update.message.reply_text(
-            "Process cancelled.",
-            reply_markup=keyboards.main_menu_keyboard()
-        )
+        message_id = context.user_data.get("panel_message_id")
+        if message_id:
+            await edit_message_panel(
+                context.bot, update.effective_chat.id, message_id,
+                "Process cancelled.", back_keyboard()
+            )
 
 
 # =====================================================
@@ -460,6 +463,7 @@ async def create_report(update, context):
 
     context.user_data["report_data"] = {}
     context.user_data["report_prompt_message_id"] = query.message.message_id
+    context.user_data["panel_message_id"] = query.message.message_id
 
     set_state(context, "username")
 
@@ -843,6 +847,7 @@ async def start_appeal(update, context):
 
     context.user_data["appeal_data"] = {"report_id": report_id}
     context.user_data["appeal_prompt_message_id"] = query.message.message_id
+    context.user_data["panel_message_id"] = query.message.message_id
     set_state(context, "appeal_description")
 
     await edit_or_reply(
@@ -1018,6 +1023,7 @@ async def search_scammer(update, context):
 
     set_state(context, "search_scammer")
     context.user_data["search_prompt_message_id"] = query.message.message_id
+    context.user_data["panel_message_id"] = query.message.message_id
 
     await edit_or_reply(
         query,
@@ -1083,11 +1089,9 @@ async def process_search(update, context):
 
         message_id = context.user_data.get("search_prompt_message_id")
         if message_id:
-            await context.bot.edit_message_text(
-                chat_id=update.effective_chat.id,
-                message_id=message_id,
-                text="No matching record found.",
-                reply_markup=back_keyboard(),
+            await edit_message_panel(
+                context.bot, update.effective_chat.id, message_id,
+                "No matching record found.", back_keyboard()
             )
         else:
             await update.message.reply_text(
@@ -1115,12 +1119,9 @@ async def process_search(update, context):
 
     message_id = context.user_data.get("search_prompt_message_id")
     if message_id:
-        await context.bot.edit_message_text(
-            chat_id=update.effective_chat.id,
-            message_id=message_id,
-            text=result_text,
-            reply_markup=back_keyboard(),
-            parse_mode=ParseMode.HTML,
+        await edit_message_panel(
+            context.bot, update.effective_chat.id, message_id,
+            result_text, back_keyboard()
         )
     else:
         await update.message.reply_text(
