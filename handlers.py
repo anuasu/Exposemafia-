@@ -105,14 +105,14 @@ def currency_keyboard():
     return InlineKeyboardMarkup([
         [
             InlineKeyboardButton("INR", callback_data="currency_INR", style="primary"),
-            InlineKeyboardButton("USD", callback_data="currency_USD", style="success"),
+            InlineKeyboardButton("USD", callback_data="currency_USD", style="primary"),
         ],
         [
             InlineKeyboardButton("USDT", callback_data="currency_USDT", style="primary"),
-            InlineKeyboardButton("EUR", callback_data="currency_EUR", style="success"),
+            InlineKeyboardButton("EUR", callback_data="currency_EUR", style="primary"),
         ],
         [
-            InlineKeyboardButton("GBP", callback_data="currency_GBP", style="primary"),
+            InlineKeyboardButton("GBP", callback_data="currency_GBP", style="success"),
         ],
         [
             InlineKeyboardButton("❌ Cancel", callback_data="cancel", style="danger")
@@ -283,8 +283,9 @@ async def show_main_menu(update, context):
     """Show or update the welcome panel in the existing message whenever possible."""
     user = update.effective_user
     text = (
-        "<b>EXPOSE MAFIA</b>\n"
-        "Select an option below."
+    f"Welcome {escape(user.first_name or 'User')}!\n\n"
+    "<b>Expose Mafia</b>\n"
+    "Select an option below."
     )
     banner = database.get_banner("welcome") or getattr(config, "WELCOME_BANNER", "")
     keyboard = keyboards.main_menu_keyboard()
