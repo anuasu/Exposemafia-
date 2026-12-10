@@ -40,13 +40,25 @@ def force_join_keyboard():
 
     return markup([
         [
-            button("📢 Main Channel", url=config.MAIN_CHANNEL_LINK)
+            button(
+                "📢 Main Channel",
+                url=config.MAIN_CHANNEL_LINK,
+                style="primary"
+            )
         ],
         [
-            button("🛡 Expose Mafia", url=config.EXPOSE_CHANNEL_LINK)
+            button(
+                "🛡 Expose Mafia",
+                url=config.EXPOSE_CHANNEL_LINK,
+                style="primary"
+            )
         ],
         [
-            button("👥 Main Group", url=config.MAIN_GROUP_LINK)
+            button(
+                "👥 Main Group",
+                url=config.MAIN_GROUP_LINK,
+                style="primary"
+            )
         ],
         [
             button(
@@ -74,14 +86,14 @@ def main_menu_keyboard():
             button(
                 "📝 CREATE REPORT",
                 callback="create_report",
-                style="primary"
+                style="success"
             )
         ],
         [
             button(
                 "⚖️ APPEAL",
                 callback="appeal_menu",
-                style="primary"
+                style="danger"
             )
         ],
         [
@@ -94,18 +106,20 @@ def main_menu_keyboard():
         [
             button(
                 "🤝 OFFICIAL MM",
-                url=config.OFFICIAL_MM_LINK
+                url=config.OFFICIAL_MM_LINK,
+                style="success"
             ),
             button(
                 "👥 ADD GROUP",
-                callback="add_to_group"
+                callback="add_to_group",
+                style="primary"
             )
         ],
         [
             button(
                 "📊 STATISTICS",
                 callback="public_statistics",
-                style="success"
+                style="danger"
             )
         ]
     ])
@@ -352,6 +366,7 @@ def search_keyboard():
 
 def add_to_group_keyboard():
     """Create a Telegram deep link that lets users add this bot to their own group."""
+
     return markup([
         [
             button(
