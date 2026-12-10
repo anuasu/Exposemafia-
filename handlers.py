@@ -42,6 +42,45 @@ def clear_state(context):
     context.user_data.pop("state", None)
 
 
+async def notify_admin_team(context, text, reply_markup, event_label):
+    """Send an actionable notification to every configured super admin and moderator."""
+    recipients = set()
+
+    for admin_id in getattr(config, "SUPER_ADMIN_IDS", []) or []:
+        try:
+            recipients.add(int(admin_id))
+        except (TypeError, ValueError):
+            logger.warning("Ignoring invalid super admin ID: %r", admin_id)
+
+    try:
+        for moderator in database.get_all_moderators() or []:
+            moderator_id = moderator.get("user_id")
+            if moderator_id is not None:
+                recipients.add(int(moderator_id))
+    except Exception:
+        logger.exception("Could not load moderators for %s notification", event_label)
+
+    delivered = 0
+    for recipient_id in recipients:
+        try:
+            await context.bot.send_message(
+                chat_id=recipient_id,
+                text=text,
+                reply_markup=reply_markup,
+                parse_mode=ParseMode.HTML,
+                disable_web_page_preview=True,
+            )
+            delivered += 1
+        except TelegramError:
+            logger.exception(
+                "Could not send %s notification to admin %s",
+                event_label, recipient_id
+            )
+
+    logger.info("%s notification delivered to %s admin/moderator(s)", event_label, delivered)
+    return delivered
+
+
 def back_keyboard():
     return InlineKeyboardMarkup([
         [InlineKeyboardButton("⬅️ Back to Menu", callback_data="back_to_menu")]
@@ -65,15 +104,15 @@ def skip_keyboard():
 def currency_keyboard():
     return InlineKeyboardMarkup([
         [
-            InlineKeyboardButton("INR", callback_data="currency_INR", style="success"),
-            InlineKeyboardButton("USD", callback_data="currency_USD", style="success"),
+            InlineKeyboardButton("INR", callback_data="currency_INR", style="primary"),
+            InlineKeyboardButton("USD", callback_data="currency_USD", style="primary"),
         ],
         [
-            InlineKeyboardButton("USDT", callback_data="currency_USDT", style="success"),
-            InlineKeyboardButton("EUR", callback_data="currency_EUR", style="success"),
+            InlineKeyboardButton("USDT", callback_data="currency_USDT", style="primary"),
+            InlineKeyboardButton("EUR", callback_data="currency_EUR", style="primary"),
         ],
         [
-            InlineKeyboardButton("GBP", callback_data="currency_GBP", style="primary"),
+            InlineKeyboardButton("GBP", callback_data="currency_GBP", style="success"),
         ],
         [
             InlineKeyboardButton("❌ Cancel", callback_data="cancel", style="danger")
@@ -678,29 +717,15 @@ async def submit_report(update, context):
                 report_id, config.ADMIN_LOG_CHANNEL_ID
             )
 
-        # If the log channel rejects the message (wrong ID / bot lacks access),
-        # send the same actionable notification directly to configured super admins.
-        if not notification_sent:
-            for admin_id in getattr(config, "SUPER_ADMIN_IDS", []):
-                try:
-                    await context.bot.send_message(
-                        chat_id=admin_id,
-                        text=log_text,
-                        reply_markup=keyboards.admin_report_notification_keyboard(report),
-                        parse_mode=ParseMode.HTML,
-                        disable_web_page_preview=True
-                    )
-                    notification_sent = True
-                    logger.info(
-                        "Report notification %s sent directly to super admin %s",
-                        report_id, admin_id
-                    )
-                except TelegramError as exc:
-                    delivery_errors.append(f"Super admin {admin_id}: {exc}")
-                    logger.exception(
-                        "Failed to send report %s notification to super admin %s",
-                        report_id, admin_id
-                    )
+        # Always notify every super admin and moderator directly as well.
+        # Channel delivery alone is not sufficient for personal notifications.
+        team_delivered = await notify_admin_team(
+            context,
+            log_text,
+            keyboards.admin_report_notification_keyboard(report),
+            "new report",
+        )
+        notification_sent = notification_sent or team_delivered > 0
 
         context.user_data.clear()
 
@@ -941,26 +966,24 @@ async def submit_appeal(update, context):
         except TelegramError:
             logger.exception("Admin log channel notification failed for appeal %s", appeal_id)
 
-        # Notify each configured super admin as a backup to the log channel.
-        for admin_id in getattr(config, "SUPER_ADMIN_IDS", []):
-            try:
-                await context.bot.send_message(
-                    chat_id=admin_id,
-                    text=(
-                        "📩 <b>New Appeal Submitted</b>\n\n"
-                        f"<b>Appeal ID:</b> <code>{escape(str(appeal_id))}</code>\n"
-                        f"<b>Report ID:</b> <code>{escape(str(data['report_id']))}</code>\n"
-                        f"<b>User ID:</b> <code>{query.from_user.id}</code>\n"
-                        f"<b>Description:</b>\n{escape(data['description'])}\n"
-                        f"<b>Exposure Link:</b> {escape(data['exposure_link'])}\n"
-                        "<b>Status:</b> Pending"
-                    ),
-                    reply_markup=keyboards.appeal_review_keyboard(appeal_id),
-                    parse_mode=ParseMode.HTML,
-                    disable_web_page_preview=True
-                )
-            except TelegramError:
-                logger.exception("Could not notify super admin %s about appeal %s", admin_id, appeal_id)
+        appeal_notification_text = (
+            "📩 <b>NEW APPEAL SUBMITTED</b>\n\n"
+            f"<b>Appeal ID:</b> <code>{escape(str(appeal_id))}</code>\n"
+            f"<b>Report ID:</b> <code>{escape(data['report_id'])}</code>\n"
+            f"<b>User:</b> {escape(query.from_user.full_name)}\n"
+            f"<b>User ID:</b> <code>{query.from_user.id}</code>\n\n"
+            f"<b>Reason:</b>\n{escape(data['description'])}\n\n"
+            f"<b>Related Link:</b> {escape(data['exposure_link'])}\n"
+            "<b>Status:</b> ⏳ Pending Review"
+        )
+
+        # Notify every configured super admin and every moderator directly.
+        await notify_admin_team(
+            context,
+            appeal_notification_text,
+            keyboards.appeal_review_keyboard(appeal_id),
+            "new appeal",
+        )
 
         context.user_data.clear()
 
