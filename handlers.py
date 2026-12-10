@@ -3,7 +3,7 @@ import html
 import re
 import sqlite3
 
-from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup, InputMediaPhoto
+from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup
 from telegram.constants import ParseMode
 from telegram.error import TelegramError
 from telegram.ext import (
@@ -116,26 +116,14 @@ def appeal_confirmation_keyboard():
 
 
 async def edit_or_reply(query, text, reply_markup=None):
-    """Edit the existing menu message, including photo messages, when possible."""
     try:
-        if query.message and query.message.photo:
-            await query.edit_message_caption(
-                caption=text,
-                reply_markup=reply_markup,
-                parse_mode=ParseMode.HTML
-            )
-        else:
-            await query.edit_message_text(
-                text=text,
-                reply_markup=reply_markup,
-                parse_mode=ParseMode.HTML,
-                disable_web_page_preview=True
-            )
-    except TelegramError as exc:
-        # Avoid creating duplicate messages for harmless 'message is not modified'.
-        if "message is not modified" in str(exc).lower():
-            return
-        logger.exception("Could not edit existing menu message; sending fallback")
+        await query.edit_message_text(
+            text=text,
+            reply_markup=reply_markup,
+            parse_mode=ParseMode.HTML,
+            disable_web_page_preview=True
+        )
+    except TelegramError:
         await query.message.reply_text(
             text=text,
             reply_markup=reply_markup,
@@ -147,19 +135,11 @@ async def edit_or_reply(query, text, reply_markup=None):
 
 
 async def edit_report_prompt(context, chat_id, text, reply_markup=None):
-    """Edit the same bot message throughout the report wizard (photo caption too)."""
+    """Edit the same bot message throughout the report wizard."""
     message_id = context.user_data.get("report_prompt_message_id")
 
     if message_id:
         try:
-            if context.user_data.get("main_menu_message_is_photo"):
-                return await context.bot.edit_message_caption(
-                    chat_id=chat_id,
-                    message_id=message_id,
-                    caption=text,
-                    reply_markup=reply_markup,
-                    parse_mode=ParseMode.HTML,
-                )
             return await context.bot.edit_message_text(
                 chat_id=chat_id,
                 message_id=message_id,
@@ -169,8 +149,9 @@ async def edit_report_prompt(context, chat_id, text, reply_markup=None):
                 disable_web_page_preview=True,
             )
         except TelegramError as exc:
+            # If the old prompt was deleted or is no longer editable,
+            # create one replacement and remember its ID.
             logger.warning("Could not edit report prompt; sending replacement: %s", exc)
-            context.user_data["main_menu_message_is_photo"] = False
 
     message = await context.bot.send_message(
         chat_id=chat_id,
@@ -184,31 +165,13 @@ async def edit_report_prompt(context, chat_id, text, reply_markup=None):
 
 
 async def private_only(update):
-    """Keep bot features private and guide group users to the private bot chat."""
-    chat = update.effective_chat
-    if not chat or chat.type == "private":
-        return True
-
-    bot_username = getattr(config, "BOT_USERNAME", "sfmafiabot").lstrip("@")
-    private_url = f"https://t.me/{bot_username}"
-    markup = InlineKeyboardMarkup([
-        [InlineKeyboardButton(
-            "🟢 USE BOT PRIVATELY",
-            url=private_url,
-            style="success"
-        )]
-    ])
-
-    if update.effective_message:
+    if update.effective_chat.type != "private":
         await update.effective_message.reply_text(
-            "<b>🛡 EXPOSE MAFIA</b>\n\n"
-            "For privacy and security, this bot can only be used in a private chat.\n\n"
-            "Tap the button below to open the official bot privately.",
-            reply_markup=markup,
-            parse_mode=ParseMode.HTML,
-            disable_web_page_preview=True
+            "Please DM me to use this bot."
         )
-    return False
+        return False
+
+    return True
 
 
 # =====================================================
@@ -245,83 +208,40 @@ async def check_membership(user_id, context):
 # =====================================================
 
 async def show_main_menu(update, context):
+
     user = update.effective_user
+
     text = (
         f"Welcome <b>{escape(user.first_name)}</b>!\n\n"
         "<b>Expose Mafia</b>\n"
         "Select an option below."
     )
-    markup = keyboards.main_menu_keyboard()
 
-    try:
-        banner = database.get_banner("welcome")
-    except Exception:
-        logger.exception("Could not load welcome banner from database")
-        banner = None
-
-    if not banner:
-        banner = getattr(config, "WELCOME_BANNER", "")
-
-    # If this menu was opened from a button, update that same message.
-    query = update.callback_query
-    if query and query.message:
-        try:
-            if query.message.photo:
-                await query.edit_message_caption(
-                    caption=text,
-                    reply_markup=markup,
-                    parse_mode=ParseMode.HTML
-                )
-                context.user_data["main_menu_message_is_photo"] = True
-            elif banner:
-                # Convert the existing text menu into the banner menu in-place.
-                await query.edit_message_media(
-                    media=InputMediaPhoto(
-                        media=banner,
-                        caption=text,
-                        parse_mode=ParseMode.HTML
-                    ),
-                    reply_markup=markup
-                )
-                context.user_data["main_menu_message_is_photo"] = True
-                context.user_data["main_menu_message_id"] = query.message.message_id
-                context.user_data["report_prompt_message_id"] = query.message.message_id
-            else:
-                await query.edit_message_text(
-                    text=text,
-                    reply_markup=markup,
-                    parse_mode=ParseMode.HTML
-                )
-                context.user_data["main_menu_message_is_photo"] = False
-            return
-        except TelegramError:
-            logger.exception("Could not update existing main menu message")
+    banner = getattr(config, "WELCOME_BANNER", "")
 
     if banner:
         try:
-            sent = await context.bot.send_photo(
+            await context.bot.send_photo(
                 chat_id=user.id,
                 photo=banner,
-                caption=text,
-                parse_mode=ParseMode.HTML,
-                reply_markup=markup
+                reply_markup=keyboards.main_menu_keyboard()
             )
-            context.user_data["main_menu_message_is_photo"] = True
-            context.user_data["main_menu_message_id"] = sent.message_id
-            context.user_data["report_prompt_message_id"] = sent.message_id
             return
         except TelegramError:
-            logger.exception("Welcome banner send failed; using text menu")
+            logger.exception("Welcome banner error")
 
-    sent = await context.bot.send_message(
-        chat_id=user.id,
-        text=text,
-        reply_markup=markup,
-        parse_mode=ParseMode.HTML
-    )
-    context.user_data["main_menu_message_is_photo"] = False
-    context.user_data["main_menu_message_id"] = sent.message_id
-    context.user_data["report_prompt_message_id"] = sent.message_id
+    if update.callback_query:
+        await edit_or_reply(
+            update.callback_query,
+            text,
+            keyboards.main_menu_keyboard()
+        )
+    else:
+        await update.effective_message.reply_text(
+            text,
+            reply_markup=keyboards.main_menu_keyboard(),
+            parse_mode=ParseMode.HTML
+        )
 
 
 async def start(update, context):
@@ -443,7 +363,6 @@ async def create_report(update, context):
 
     context.user_data["report_data"] = {}
     context.user_data["report_prompt_message_id"] = query.message.message_id
-    context.user_data["main_menu_message_is_photo"] = bool(query.message.photo)
 
     set_state(context, "username")
 
@@ -680,50 +599,46 @@ async def submit_report(update, context):
         notification_sent = False
         delivery_errors = []
 
-        # First try the configured admin log channel.
-        try:
-            await context.bot.send_message(
-                chat_id=config.ADMIN_LOG_CHANNEL_ID,
-                text=log_text,
-                reply_markup=keyboards.admin_report_notification_keyboard(report),
-                parse_mode=ParseMode.HTML,
-                disable_web_page_preview=True
-            )
-            notification_sent = True
-            logger.info(
-                "Report notification %s sent to admin log channel %s",
-                report_id, config.ADMIN_LOG_CHANNEL_ID
-            )
-        except TelegramError as exc:
-            delivery_errors.append(f"Admin log channel: {exc}")
-            logger.exception(
-                "Failed to send report %s to admin log channel %s",
-                report_id, config.ADMIN_LOG_CHANNEL_ID
-            )
+        # Notify the log channel, every super admin, and every moderator.
+        recipients = []
+        log_chat_id = getattr(config, "ADMIN_LOG_CHANNEL_ID", None)
+        if log_chat_id:
+            recipients.append(log_chat_id)
 
-        # If the log channel rejects the message (wrong ID / bot lacks access),
-        # send the same actionable notification directly to configured super admins.
-        if not notification_sent:
-            for admin_id in getattr(config, "SUPER_ADMIN_IDS", []):
-                try:
-                    await context.bot.send_message(
-                        chat_id=admin_id,
-                        text=log_text,
-                        reply_markup=keyboards.admin_report_notification_keyboard(report),
-                        parse_mode=ParseMode.HTML,
-                        disable_web_page_preview=True
-                    )
-                    notification_sent = True
-                    logger.info(
-                        "Report notification %s sent directly to super admin %s",
-                        report_id, admin_id
-                    )
-                except TelegramError as exc:
-                    delivery_errors.append(f"Super admin {admin_id}: {exc}")
-                    logger.exception(
-                        "Failed to send report %s notification to super admin %s",
-                        report_id, admin_id
-                    )
+        recipients.extend(getattr(config, "SUPER_ADMIN_IDS", []) or [])
+        try:
+            recipients.extend(
+                moderator.get("user_id")
+                for moderator in (database.get_all_moderators() or [])
+            )
+        except Exception:
+            logger.exception("Could not load moderators for report notification")
+
+        # Preserve order while avoiding duplicate chat IDs.
+        unique_recipients = list(dict.fromkeys(
+            recipient for recipient in recipients if recipient is not None
+        ))
+
+        for recipient_id in unique_recipients:
+            try:
+                await context.bot.send_message(
+                    chat_id=recipient_id,
+                    text=log_text,
+                    reply_markup=keyboards.admin_report_notification_keyboard(report),
+                    parse_mode=ParseMode.HTML,
+                    disable_web_page_preview=True
+                )
+                notification_sent = True
+                logger.info(
+                    "Report %s notification delivered to %s",
+                    report_id, recipient_id
+                )
+            except TelegramError as exc:
+                delivery_errors.append(f"{recipient_id}: {exc}")
+                logger.exception(
+                    "Failed to deliver report %s notification to %s",
+                    report_id, recipient_id
+                )
 
         context.user_data.clear()
 
@@ -822,20 +737,22 @@ async def start_appeal(update, context):
     report = database.get_report(report_id)
 
     if not report:
-        await query.answer("Report not found.", show_alert=True)
+        await edit_or_reply(query, "Report not found.", back_keyboard())
         return
 
     if report.get("reporter_id") != query.from_user.id:
-        await query.answer(
+        await edit_or_reply(
+            query,
             "You can only appeal your own report.",
-            show_alert=True
+            back_keyboard()
         )
         return
 
     if report.get("status") != "Approved":
-        await query.answer(
+        await edit_or_reply(
+            query,
             "Only approved reports can be appealed.",
-            show_alert=True
+            back_keyboard()
         )
         return
 
@@ -917,9 +834,10 @@ async def submit_appeal(update, context):
     await query.answer()
 
     if get_state(context) != "appeal_confirm":
-        await query.answer(
-            "Appeal session expired.",
-            show_alert=True
+        await edit_or_reply(
+            query,
+            "Appeal session expired. Please start again.",
+            back_keyboard()
         )
         return
 
@@ -934,35 +852,79 @@ async def submit_appeal(update, context):
             exposure_link=data["exposure_link"]
         )
 
-        try:
-            await context.bot.send_message(
-                chat_id=config.ADMIN_LOG_CHANNEL_ID,
-                text=(
-                    "📩 <b>New Appeal Submitted</b>\n\n"
-                    f"<b>Appeal ID:</b> {escape(appeal_id)}\n"
-                    f"<b>Report ID:</b> {escape(data['report_id'])}\n"
-                    f"<b>User ID:</b> <code>{query.from_user.id}</code>\n"
-                    f"<b>Description:</b>\n{escape(data['description'])}\n"
-                    f"<b>Exposure Link:</b> {escape(data['exposure_link'])}\n"
-                    "<b>Status:</b> Pending"
-                ),
-                reply_markup=keyboards.appeal_review_keyboard(appeal_id),
-                parse_mode=ParseMode.HTML,
-                disable_web_page_preview=True
-            )
+        appeal_text = (
+            "📩 <b>NEW APPEAL SUBMITTED</b>\\n\\n"
+            f"<b>Appeal ID:</b> <code>{escape(str(appeal_id))}</code>\\n"
+            f"<b>Report ID:</b> <code>{escape(str(data['report_id']))}</code>\\n"
+            f"<b>User:</b> {escape(query.from_user.full_name)}\\n"
+            f"<b>User ID:</b> <code>{query.from_user.id}</code>\\n\\n"
+            f"<b>Appeal Reason:</b>\\n{escape(data['description'])}\\n\\n"
+            f"<b>Exposure Link:</b> {escape(data['exposure_link'])}\\n"
+            "<b>Status:</b> ⏳ Pending"
+        )
 
-        except TelegramError:
-            logger.exception("Appeal notification failed")
+        appeal_notification_sent = False
+        appeal_delivery_errors = []
+        recipients = []
+        log_chat_id = getattr(config, "ADMIN_LOG_CHANNEL_ID", None)
+        if log_chat_id:
+            recipients.append(log_chat_id)
+
+        recipients.extend(getattr(config, "SUPER_ADMIN_IDS", []) or [])
+        try:
+            recipients.extend(
+                moderator.get("user_id")
+                for moderator in (database.get_all_moderators() or [])
+            )
+        except Exception:
+            logger.exception("Could not load moderators for appeal notification")
+
+        unique_recipients = list(dict.fromkeys(
+            recipient for recipient in recipients if recipient is not None
+        ))
+
+        for recipient_id in unique_recipients:
+            try:
+                await context.bot.send_message(
+                    chat_id=recipient_id,
+                    text=appeal_text,
+                    reply_markup=keyboards.appeal_review_keyboard(appeal_id),
+                    parse_mode=ParseMode.HTML,
+                    disable_web_page_preview=True
+                )
+                appeal_notification_sent = True
+                logger.info(
+                    "Appeal %s notification delivered to %s",
+                    appeal_id, recipient_id
+                )
+            except TelegramError as exc:
+                appeal_delivery_errors.append(f"{recipient_id}: {exc}")
+                logger.exception(
+                    "Failed to deliver appeal %s notification to %s",
+                    appeal_id, recipient_id
+                )
 
         context.user_data.clear()
 
-        await edit_or_reply(
-            query,
-            "✅ <b>Appeal Submitted Successfully!</b>\n\n"
-            f"Appeal ID: <code>{escape(appeal_id)}</code>\n"
-            "Status: Pending",
-            back_keyboard()
-        )
+        if appeal_notification_sent:
+            confirmation = (
+                "✅ <b>Appeal Submitted Successfully!</b>\n\n"
+                f"Appeal ID: <code>{escape(str(appeal_id))}</code>\n"
+                "Status: Pending Review"
+            )
+        else:
+            logger.error(
+                "Appeal %s saved but notifications failed: %s",
+                appeal_id, " | ".join(appeal_delivery_errors)
+            )
+            confirmation = (
+                "⚠️ <b>Appeal Saved, Notification Delayed</b>\n\n"
+                f"Appeal ID: <code>{escape(str(appeal_id))}</code>\n"
+                "Your appeal is saved, but admin/moderator notification "
+                "could not be delivered. Please contact support."
+            )
+
+        await edit_or_reply(query, confirmation, back_keyboard())
 
     except Exception:
         logger.exception("Appeal submission failed")
@@ -1116,9 +1078,7 @@ async def add_to_group(update, context):
 
     await edit_or_reply(
         query,
-        "<b>👥 ADD EXPOSE MAFIA TO YOUR GROUP</b>\n\n"
-        "You can add this bot to any group where you have permission to add bots.\n\n"
-        "Tap the green button, choose your group, and confirm.",
+        "Join our official community:",
         keyboards.add_to_group_keyboard()
     )
 
