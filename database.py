@@ -42,7 +42,6 @@ def get_connection():
     )
 
     conn.row_factory = sqlite3.Row
-
     conn.execute("PRAGMA foreign_keys = ON")
     conn.execute("PRAGMA busy_timeout = 30000")
 
@@ -50,10 +49,13 @@ def get_connection():
 
 
 def current_time():
-
     return datetime.now(TIMEZONE).strftime(
         "%Y-%m-%d %H:%M:%S"
     )
+
+
+def current_date():
+    return datetime.now(TIMEZONE).strftime("%Y-%m-%d")
 
 
 def ensure_column(conn, table, column, definition):
@@ -67,13 +69,11 @@ def ensure_column(conn, table, column, definition):
 
     if column not in columns:
         conn.execute(
-            f"ALTER TABLE {table} "
-            f"ADD COLUMN {column} {definition}"
+            f"ALTER TABLE {table} ADD COLUMN {column} {definition}"
         )
 
 
 def row_to_dict(row):
-
     return dict(row) if row else None
 
 
@@ -90,18 +90,14 @@ def init_db():
         conn.executescript("""
 
         CREATE TABLE IF NOT EXISTS users (
-
             user_id INTEGER PRIMARY KEY,
             username TEXT,
             first_name TEXT,
             joined_at TEXT,
             is_verified INTEGER DEFAULT 0
-
         );
 
-
         CREATE TABLE IF NOT EXISTS scammers (
-
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             chat_id INTEGER UNIQUE,
             username TEXT,
@@ -111,12 +107,9 @@ def init_db():
             is_cleared INTEGER DEFAULT 0,
             created_at TEXT,
             updated_at TEXT
-
         );
 
-
         CREATE TABLE IF NOT EXISTS reports (
-
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             report_id TEXT UNIQUE,
             reporter_id INTEGER,
@@ -130,20 +123,15 @@ def init_db():
             proof_link TEXT,
             status TEXT DEFAULT 'Pending Approval',
             exposure_message_id INTEGER,
+            reviewed_by INTEGER,
+            reviewer_username TEXT,
             created_at TEXT,
             updated_at TEXT,
-
-            FOREIGN KEY(reporter_id)
-                REFERENCES users(user_id),
-
-            FOREIGN KEY(scammer_id)
-                REFERENCES scammers(id)
-
+            FOREIGN KEY(reporter_id) REFERENCES users(user_id),
+            FOREIGN KEY(scammer_id) REFERENCES scammers(id)
         );
 
-
         CREATE TABLE IF NOT EXISTS appeals (
-
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             appeal_id TEXT UNIQUE,
             report_id TEXT,
@@ -153,31 +141,22 @@ def init_db():
             status TEXT DEFAULT 'Pending',
             review_note TEXT,
             reviewed_by INTEGER,
+            reviewer_username TEXT,
             created_at TEXT,
             updated_at TEXT,
-
-            FOREIGN KEY(report_id)
-                REFERENCES reports(report_id),
-
-            FOREIGN KEY(user_id)
-                REFERENCES users(user_id)
-
+            FOREIGN KEY(report_id) REFERENCES reports(report_id),
+            FOREIGN KEY(user_id) REFERENCES users(user_id)
         );
 
-
         CREATE TABLE IF NOT EXISTS moderators (
-
             user_id INTEGER PRIMARY KEY,
             username TEXT,
             first_name TEXT,
             added_by INTEGER,
             added_at TEXT
-
         );
 
-
         CREATE TABLE IF NOT EXISTS admin_activity (
-
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             admin_id INTEGER,
             admin_username TEXT,
@@ -185,23 +164,17 @@ def init_db():
             target_id TEXT,
             details TEXT,
             created_at TEXT
-
         );
 
-
         CREATE TABLE IF NOT EXISTS groups_data (
-
             group_id INTEGER PRIMARY KEY,
             group_name TEXT,
             group_link TEXT,
             added_at TEXT,
             is_active INTEGER DEFAULT 1
-
         );
 
-
         CREATE TABLE IF NOT EXISTS broadcasts (
-
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             admin_id INTEGER,
             message TEXT,
@@ -213,51 +186,58 @@ def init_db():
             remaining INTEGER DEFAULT 0,
             created_at TEXT,
             updated_at TEXT
-
         );
 
-
         CREATE TABLE IF NOT EXISTS backup_history (
-
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             file_name TEXT,
             backup_type TEXT,
             created_at TEXT,
             created_by INTEGER
-
         );
 
-
         CREATE TABLE IF NOT EXISTS bot_settings (
-
             setting_key TEXT PRIMARY KEY,
             setting_value TEXT,
             updated_at TEXT
-
         );
-
 
         """)
 
-        # Existing database migrations.
+        # ----------------------------------
+        # ADDITIVE MIGRATIONS
+        # ----------------------------------
 
         ensure_column(
-            conn,
-            "reports",
-            "exposure_message_id",
-            "INTEGER"
+            conn, "reports", "exposure_message_id", "INTEGER"
         )
-
-        # Appeal migrations.
+        ensure_column(
+            conn, "reports", "reviewed_by", "INTEGER"
+        )
+        ensure_column(
+            conn, "reports", "reviewer_username", "TEXT"
+        )
 
         ensure_column(conn, "appeals", "appeal_id", "TEXT")
         ensure_column(conn, "appeals", "description", "TEXT")
         ensure_column(conn, "appeals", "exposure_link", "TEXT")
-        ensure_column(conn, "appeals", "status", "TEXT DEFAULT 'Pending'")
+        ensure_column(
+            conn, "appeals", "status", "TEXT DEFAULT 'Pending'"
+        )
         ensure_column(conn, "appeals", "created_at", "TEXT")
         ensure_column(conn, "appeals", "updated_at", "TEXT")
+        ensure_column(conn, "appeals", "review_note", "TEXT")
+        ensure_column(conn, "appeals", "reviewed_by", "INTEGER")
+        ensure_column(conn, "appeals", "reviewer_username", "TEXT")
 
-        # Backfill stable IDs for legacy appeals.
+        ensure_column(
+            conn, "admin_activity", "admin_username", "TEXT"
+        )
+        ensure_column(
+            conn, "admin_activity", "target_id", "TEXT"
+        )
+
+        # Backfill missing appeal IDs.
 
         legacy_appeals = conn.execute(
             """
@@ -268,8 +248,7 @@ def init_db():
             """
         ).fetchall()
 
-        for legacy in legacy_appeals:
-
+        for item in legacy_appeals:
             conn.execute(
                 """
                 UPDATE appeals
@@ -277,32 +256,16 @@ def init_db():
                 WHERE id = ?
                 """,
                 (
-                    f"EA-{legacy['id']:05d}",
-                    legacy["id"]
+                    f"EA-{item['id']:05d}",
+                    item["id"]
                 )
             )
 
-        conn.execute(
-            """
+        conn.execute("""
             CREATE UNIQUE INDEX IF NOT EXISTS
             idx_appeals_appeal_id
             ON appeals(appeal_id)
-            """
-        )
-
-        ensure_column(
-            conn,
-            "appeals",
-            "review_note",
-            "TEXT"
-        )
-
-        ensure_column(
-            conn,
-            "appeals",
-            "reviewed_by",
-            "INTEGER"
-        )
+        """)
 
         conn.executescript("""
 
@@ -320,6 +283,12 @@ def init_db():
 
         CREATE INDEX IF NOT EXISTS idx_appeals_user
         ON appeals(user_id);
+
+        CREATE INDEX IF NOT EXISTS idx_activity_created
+        ON admin_activity(created_at);
+
+        CREATE INDEX IF NOT EXISTS idx_backup_type_date
+        ON backup_history(backup_type, created_at);
 
         """)
 
@@ -340,17 +309,12 @@ def add_user(user_id, username=None, first_name=None):
     conn = get_connection()
 
     try:
-
         conn.execute(
             """
             INSERT INTO users (
-                user_id,
-                username,
-                first_name,
-                joined_at
+                user_id, username, first_name, joined_at
             )
             VALUES (?, ?, ?, ?)
-
             ON CONFLICT(user_id)
             DO UPDATE SET
                 username = excluded.username,
@@ -375,7 +339,6 @@ def get_user(user_id):
     conn = get_connection()
 
     try:
-
         row = conn.execute(
             "SELECT * FROM users WHERE user_id = ?",
             (user_id,)
@@ -392,15 +355,11 @@ def get_all_users():
     conn = get_connection()
 
     try:
-
         rows = conn.execute(
             "SELECT user_id FROM users ORDER BY user_id"
         ).fetchall()
 
-        return [
-            row["user_id"]
-            for row in rows
-        ]
+        return [row["user_id"] for row in rows]
 
     finally:
         conn.close()
@@ -411,17 +370,13 @@ def set_user_verified(user_id, verified=True):
     conn = get_connection()
 
     try:
-
         conn.execute(
             """
             UPDATE users
             SET is_verified = ?
             WHERE user_id = ?
             """,
-            (
-                1 if verified else 0,
-                user_id
-            )
+            (1 if verified else 0, user_id)
         )
 
         conn.commit()
@@ -443,19 +398,13 @@ def get_or_create_scammer(
     conn = get_connection()
 
     try:
-
         conn.execute("BEGIN IMMEDIATE")
 
         row = None
 
         if chat_id is not None:
-
             row = conn.execute(
-                """
-                SELECT *
-                FROM scammers
-                WHERE chat_id = ?
-                """,
+                "SELECT * FROM scammers WHERE chat_id = ?",
                 (chat_id,)
             ).fetchone()
 
@@ -476,6 +425,8 @@ def get_or_create_scammer(
 
         if row:
 
+            scammer_id = row["id"]
+
             conn.execute(
                 """
                 UPDATE scammers
@@ -491,22 +442,17 @@ def get_or_create_scammer(
                     username,
                     display_name,
                     current_time(),
-                    row["id"]
+                    scammer_id
                 )
             )
-
-            scammer_id = row["id"]
 
         else:
 
             cursor = conn.execute(
                 """
                 INSERT INTO scammers (
-                    chat_id,
-                    username,
-                    display_name,
-                    created_at,
-                    updated_at
+                    chat_id, username, display_name,
+                    created_at, updated_at
                 )
                 VALUES (?, ?, ?, ?, ?)
                 """,
@@ -522,11 +468,7 @@ def get_or_create_scammer(
             scammer_id = cursor.lastrowid
 
         result = conn.execute(
-            """
-            SELECT *
-            FROM scammers
-            WHERE id = ?
-            """,
+            "SELECT * FROM scammers WHERE id = ?",
             (scammer_id,)
         ).fetchone()
 
@@ -535,7 +477,6 @@ def get_or_create_scammer(
         return row_to_dict(result)
 
     except Exception:
-
         conn.rollback()
         raise
 
@@ -548,13 +489,8 @@ def get_scammer(chat_id):
     conn = get_connection()
 
     try:
-
         row = conn.execute(
-            """
-            SELECT *
-            FROM scammers
-            WHERE chat_id = ?
-            """,
+            "SELECT * FROM scammers WHERE chat_id = ?",
             (chat_id,)
         ).fetchone()
 
@@ -565,7 +501,6 @@ def get_scammer(chat_id):
 
 
 def get_scammer_by_chat_id(chat_id):
-
     return get_scammer(chat_id)
 
 
@@ -574,7 +509,6 @@ def update_yd_score(scammer_id):
     conn = get_connection()
 
     try:
-
         count = conn.execute(
             """
             SELECT COUNT(*) AS total
@@ -622,7 +556,6 @@ def generate_report_id(conn=None):
         conn = get_connection()
 
     try:
-
         row = conn.execute(
             """
             SELECT COALESCE(MAX(id), 0) + 1 AS next_id
@@ -630,15 +563,12 @@ def generate_report_id(conn=None):
             """
         ).fetchone()
 
-        number = row["next_id"]
-
         return (
             f"{getattr(config, 'REPORT_PREFIX', 'EM')}-"
-            f"{number:05d}"
+            f"{row['next_id']:05d}"
         )
 
     finally:
-
         if own_connection:
             conn.close()
 
@@ -661,13 +591,11 @@ def create_report(
     conn = get_connection()
 
     try:
-
         conn.execute("BEGIN IMMEDIATE")
 
         scammer = None
 
         if scammer_chat_id is not None:
-
             scammer = conn.execute(
                 """
                 SELECT id
@@ -697,11 +625,8 @@ def create_report(
             cursor = conn.execute(
                 """
                 INSERT INTO scammers (
-                    chat_id,
-                    username,
-                    display_name,
-                    created_at,
-                    updated_at
+                    chat_id, username, display_name,
+                    created_at, updated_at
                 )
                 VALUES (?, ?, ?, ?, ?)
                 """,
@@ -744,19 +669,11 @@ def create_report(
         conn.execute(
             """
             INSERT INTO reports (
-                report_id,
-                reporter_id,
-                scammer_id,
-                scammer_username,
-                scammer_chat_id,
-                scammer_name,
-                amount,
-                currency,
-                description,
-                proof_link,
-                status,
-                created_at,
-                updated_at
+                report_id, reporter_id, scammer_id,
+                scammer_username, scammer_chat_id,
+                scammer_name, amount, currency,
+                description, proof_link, status,
+                created_at, updated_at
             )
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
@@ -782,7 +699,6 @@ def create_report(
         return report_id
 
     except Exception:
-
         conn.rollback()
         raise
 
@@ -799,7 +715,6 @@ def get_report(report_id):
     conn = get_connection()
 
     try:
-
         row = conn.execute(
             """
             SELECT
@@ -808,10 +723,8 @@ def get_report(report_id):
                 scammers.total_approved_reports,
                 scammers.is_cleared
             FROM reports
-
             LEFT JOIN scammers
                 ON reports.scammer_id = scammers.id
-
             WHERE reports.report_id = ?
             """,
             (report_id,)
@@ -828,7 +741,6 @@ def get_user_reports(user_id):
     conn = get_connection()
 
     try:
-
         rows = conn.execute(
             """
             SELECT *
@@ -850,7 +762,6 @@ def get_scammer_reports(scammer_id):
     conn = get_connection()
 
     try:
-
         rows = conn.execute(
             """
             SELECT *
@@ -872,7 +783,6 @@ def get_reports_by_status(status):
     conn = get_connection()
 
     try:
-
         rows = conn.execute(
             """
             SELECT *
@@ -893,7 +803,12 @@ def get_reports_by_status(status):
 # REPORT STATUS
 # ==========================================
 
-def update_report_status(report_id, status):
+def update_report_status(
+    report_id,
+    status,
+    admin_id=None,
+    reviewer_username=None
+):
 
     allowed_statuses = {
         "Pending Approval",
@@ -908,7 +823,6 @@ def update_report_status(report_id, status):
     conn = get_connection()
 
     try:
-
         conn.execute("BEGIN IMMEDIATE")
 
         report = conn.execute(
@@ -928,24 +842,31 @@ def update_report_status(report_id, status):
             conn.rollback()
             return False
 
-        conn.execute(
+        cursor = conn.execute(
             """
             UPDATE reports
             SET
                 status = ?,
+                reviewed_by = ?,
+                reviewer_username = ?,
                 updated_at = ?
             WHERE report_id = ?
               AND status = 'Pending Approval'
             """,
             (
                 status,
+                admin_id,
+                reviewer_username,
                 current_time(),
                 report_id
             )
         )
 
-        if status == "Appeal Cleared":
+        if cursor.rowcount != 1:
+            conn.rollback()
+            return False
 
+        if status == "Appeal Cleared":
             conn.execute(
                 """
                 UPDATE scammers
@@ -968,7 +889,6 @@ def update_report_status(report_id, status):
         return True
 
     except Exception:
-
         conn.rollback()
         raise
 
@@ -985,7 +905,6 @@ def set_exposure_message_id(report_id, message_id):
     conn = get_connection()
 
     try:
-
         conn.execute(
             """
             UPDATE reports
@@ -1012,7 +931,6 @@ def get_exposure_message_id(report_id):
     conn = get_connection()
 
     try:
-
         row = conn.execute(
             """
             SELECT exposure_message_id
@@ -1040,7 +958,6 @@ def generate_appeal_id(conn=None):
         conn = get_connection()
 
     try:
-
         row = conn.execute(
             """
             SELECT COALESCE(MAX(id), 0) + 1 AS next_id
@@ -1051,7 +968,6 @@ def generate_appeal_id(conn=None):
         return f"EA-{row['next_id']:05d}"
 
     finally:
-
         if own_connection:
             conn.close()
 
@@ -1070,7 +986,6 @@ def create_appeal(
     conn = get_connection()
 
     try:
-
         conn.execute("BEGIN IMMEDIATE")
 
         report = conn.execute(
@@ -1081,10 +996,7 @@ def create_appeal(
               AND reporter_id = ?
               AND status = 'Approved'
             """,
-            (
-                report_id,
-                user_id
-            )
+            (report_id, user_id)
         ).fetchone()
 
         if not report:
@@ -1112,14 +1024,9 @@ def create_appeal(
         conn.execute(
             """
             INSERT INTO appeals (
-                appeal_id,
-                report_id,
-                user_id,
-                description,
-                exposure_link,
-                status,
-                created_at,
-                updated_at
+                appeal_id, report_id, user_id,
+                description, exposure_link, status,
+                created_at, updated_at
             )
             VALUES (?, ?, ?, ?, ?, 'Pending', ?, ?)
             """,
@@ -1139,7 +1046,6 @@ def create_appeal(
         return appeal_id
 
     except Exception:
-
         conn.rollback()
         raise
 
@@ -1156,7 +1062,6 @@ def get_appeal(appeal_id):
     conn = get_connection()
 
     try:
-
         row = conn.execute(
             """
             SELECT *
@@ -1177,7 +1082,6 @@ def get_user_appeals(user_id):
     conn = get_connection()
 
     try:
-
         rows = conn.execute(
             """
             SELECT *
@@ -1199,7 +1103,6 @@ def get_pending_appeals():
     conn = get_connection()
 
     try:
-
         rows = conn.execute(
             """
             SELECT *
@@ -1224,7 +1127,8 @@ def update_appeal_status(
     status,
     admin_id=None,
     review_note=None,
-    reviewed_by=None
+    reviewed_by=None,
+    reviewer_username=None
 ):
 
     if status not in {"Approved", "Rejected"}:
@@ -1236,7 +1140,6 @@ def update_appeal_status(
     conn = get_connection()
 
     try:
-
         conn.execute("BEGIN IMMEDIATE")
 
         appeal = conn.execute(
@@ -1307,6 +1210,7 @@ def update_appeal_status(
             SET
                 status = ?,
                 reviewed_by = ?,
+                reviewer_username = ?,
                 review_note = ?,
                 updated_at = ?
             WHERE appeal_id = ?
@@ -1315,6 +1219,7 @@ def update_appeal_status(
             (
                 status,
                 admin_id,
+                reviewer_username,
                 review_note,
                 current_time(),
                 appeal_id
@@ -1329,7 +1234,6 @@ def update_appeal_status(
         return True
 
     except Exception:
-
         conn.rollback()
         raise
 
@@ -1346,13 +1250,10 @@ def add_moderator(user_id, added_by):
     conn = get_connection()
 
     try:
-
         cursor = conn.execute(
             """
             INSERT OR IGNORE INTO moderators (
-                user_id,
-                added_by,
-                added_at
+                user_id, added_by, added_at
             )
             VALUES (?, ?, ?)
             """,
@@ -1376,12 +1277,8 @@ def remove_moderator(user_id):
     conn = get_connection()
 
     try:
-
         cursor = conn.execute(
-            """
-            DELETE FROM moderators
-            WHERE user_id = ?
-            """,
+            "DELETE FROM moderators WHERE user_id = ?",
             (user_id,)
         )
 
@@ -1398,13 +1295,8 @@ def is_moderator(user_id):
     conn = get_connection()
 
     try:
-
         row = conn.execute(
-            """
-            SELECT user_id
-            FROM moderators
-            WHERE user_id = ?
-            """,
+            "SELECT user_id FROM moderators WHERE user_id = ?",
             (user_id,)
         ).fetchone()
 
@@ -1419,13 +1311,8 @@ def get_all_moderators():
     conn = get_connection()
 
     try:
-
         rows = conn.execute(
-            """
-            SELECT *
-            FROM moderators
-            ORDER BY added_at DESC
-            """
+            "SELECT * FROM moderators ORDER BY added_at DESC"
         ).fetchall()
 
         return [dict(row) for row in rows]
@@ -1435,13 +1322,65 @@ def get_all_moderators():
 
 
 def get_moderators():
-
     return get_all_moderators()
 
 
 # ==========================================
 # ADMIN ACTIVITY
 # ==========================================
+
+def _parse_legacy_activity(admin_username, action, target_id, details):
+    """
+    Supports the old call:
+        add_admin_activity(admin_id, action, details)
+
+    Also supports the structured call:
+        add_admin_activity(
+            admin_id,
+            admin_username,
+            action,
+            target_id,
+            details
+        )
+    """
+
+    if action is None and admin_username:
+        action = admin_username
+        admin_username = ""
+
+    elif (
+        action is not None
+        and target_id is None
+        and details is None
+        and admin_username
+    ):
+        details = action
+        action = admin_username
+        admin_username = ""
+
+    if target_id is None and details:
+        for line in str(details).splitlines():
+            if line.lower().startswith("report id:"):
+                target_id = line.split(":", 1)[1].strip()
+                break
+
+            if line.lower().startswith("appeal id:"):
+                target_id = line.split(":", 1)[1].strip()
+                break
+
+    if not admin_username and details:
+        for line in str(details).splitlines():
+            if line.lower().startswith("username:"):
+                admin_username = line.split(":", 1)[1].strip()
+                break
+
+    return (
+        admin_username or "",
+        action or "UNKNOWN",
+        str(target_id) if target_id is not None else None,
+        details
+    )
+
 
 def add_admin_activity(
     admin_id,
@@ -1451,14 +1390,21 @@ def add_admin_activity(
     details=None
 ):
 
-    if action is None and admin_username:
-        action = admin_username
-        admin_username = ""
+    (
+        admin_username,
+        action,
+        target_id,
+        details
+    ) = _parse_legacy_activity(
+        admin_username,
+        action,
+        target_id,
+        details
+    )
 
     conn = get_connection()
 
     try:
-
         conn.execute(
             """
             INSERT INTO admin_activity (
@@ -1473,9 +1419,9 @@ def add_admin_activity(
             """,
             (
                 admin_id,
-                admin_username or "",
-                action or "UNKNOWN",
-                str(target_id) if target_id is not None else None,
+                admin_username,
+                action,
+                target_id,
                 details,
                 current_time()
             )
@@ -1497,10 +1443,6 @@ def log_admin_activity(
     details=None
 ):
 
-    if action is None and admin_username:
-        action = admin_username
-        admin_username = ""
-
     return add_admin_activity(
         admin_id=admin_id,
         admin_username=admin_username,
@@ -1515,7 +1457,6 @@ def get_admin_activity(limit=50):
     conn = get_connection()
 
     try:
-
         rows = conn.execute(
             """
             SELECT *
@@ -1523,7 +1464,7 @@ def get_admin_activity(limit=50):
             ORDER BY id DESC
             LIMIT ?
             """,
-            (limit,)
+            (max(1, min(int(limit), 500)),)
         ).fetchall()
 
         return [dict(row) for row in rows]
@@ -1533,7 +1474,7 @@ def get_admin_activity(limit=50):
 
 
 # ==========================================
-# GROUP MANAGEMENT
+# GROUP MANAGEMENT DATA
 # ==========================================
 
 def add_group(group_id, group_name, group_link):
@@ -1541,18 +1482,13 @@ def add_group(group_id, group_name, group_link):
     conn = get_connection()
 
     try:
-
         conn.execute(
             """
             INSERT INTO groups_data (
-                group_id,
-                group_name,
-                group_link,
-                added_at,
-                is_active
+                group_id, group_name, group_link,
+                added_at, is_active
             )
             VALUES (?, ?, ?, ?, 1)
-
             ON CONFLICT(group_id)
             DO UPDATE SET
                 group_name = excluded.group_name,
@@ -1580,7 +1516,6 @@ def remove_group(group_id):
     conn = get_connection()
 
     try:
-
         cursor = conn.execute(
             """
             UPDATE groups_data
@@ -1603,7 +1538,6 @@ def get_all_groups():
     conn = get_connection()
 
     try:
-
         rows = conn.execute(
             """
             SELECT *
@@ -1628,16 +1562,12 @@ def set_setting(key, value):
     conn = get_connection()
 
     try:
-
         conn.execute(
             """
             INSERT INTO bot_settings (
-                setting_key,
-                setting_value,
-                updated_at
+                setting_key, setting_value, updated_at
             )
             VALUES (?, ?, ?)
-
             ON CONFLICT(setting_key)
             DO UPDATE SET
                 setting_value = excluded.setting_value,
@@ -1663,7 +1593,6 @@ def get_setting(key, default=None):
     conn = get_connection()
 
     try:
-
         row = conn.execute(
             """
             SELECT setting_value
@@ -1684,12 +1613,8 @@ def delete_setting(key):
     conn = get_connection()
 
     try:
-
         cursor = conn.execute(
-            """
-            DELETE FROM bot_settings
-            WHERE setting_key = ?
-            """,
+            "DELETE FROM bot_settings WHERE setting_key = ?",
             (str(key),)
         )
 
@@ -1707,11 +1632,7 @@ def delete_setting(key):
 
 def set_banner(banner_type, file_id):
 
-    allowed = {
-        "welcome",
-        "exposure",
-        "appeal"
-    }
+    allowed = {"welcome", "exposure", "appeal"}
 
     if banner_type not in allowed:
         raise ValueError("Invalid banner type.")
@@ -1724,11 +1645,7 @@ def set_banner(banner_type, file_id):
 
 def get_banner(banner_type):
 
-    allowed = {
-        "welcome",
-        "exposure",
-        "appeal"
-    }
+    allowed = {"welcome", "exposure", "appeal"}
 
     if banner_type not in allowed:
         return None
@@ -1740,11 +1657,7 @@ def get_banner(banner_type):
 
 def remove_banner(banner_type):
 
-    allowed = {
-        "welcome",
-        "exposure",
-        "appeal"
-    }
+    allowed = {"welcome", "exposure", "appeal"}
 
     if banner_type not in allowed:
         return False
@@ -1763,7 +1676,6 @@ def get_dashboard_stats():
     conn = get_connection()
 
     try:
-
         stats = {}
 
         stats["total_users"] = conn.execute(
@@ -1840,10 +1752,6 @@ def get_dashboard_stats():
         conn.close()
 
 
-# ==========================================
-# PUBLIC STATISTICS
-# ==========================================
-
 def get_public_stats():
 
     stats = get_dashboard_stats()
@@ -1871,16 +1779,11 @@ def create_broadcast(
     conn = get_connection()
 
     try:
-
         cursor = conn.execute(
             """
             INSERT INTO broadcasts (
-                admin_id,
-                message,
-                target_type,
-                status,
-                created_at,
-                updated_at
+                admin_id, message, target_type,
+                status, created_at, updated_at
             )
             VALUES (?, ?, ?, 'Pending', ?, ?)
             """,
@@ -1913,8 +1816,7 @@ def update_broadcast(
     conn = get_connection()
 
     try:
-
-        conn.execute(
+        cursor = conn.execute(
             """
             UPDATE broadcasts
             SET
@@ -1939,6 +1841,49 @@ def update_broadcast(
 
         conn.commit()
 
+        return cursor.rowcount > 0
+
+    finally:
+        conn.close()
+
+
+def get_broadcast(broadcast_id):
+
+    conn = get_connection()
+
+    try:
+        row = conn.execute(
+            """
+            SELECT *
+            FROM broadcasts
+            WHERE id = ?
+            """,
+            (broadcast_id,)
+        ).fetchone()
+
+        return row_to_dict(row)
+
+    finally:
+        conn.close()
+
+
+def get_recent_broadcasts(limit=20):
+
+    conn = get_connection()
+
+    try:
+        rows = conn.execute(
+            """
+            SELECT *
+            FROM broadcasts
+            ORDER BY id DESC
+            LIMIT ?
+            """,
+            (max(1, min(int(limit), 200)),)
+        ).fetchall()
+
+        return [dict(row) for row in rows]
+
     finally:
         conn.close()
 
@@ -1956,14 +1901,10 @@ def add_backup_history(
     conn = get_connection()
 
     try:
-
         conn.execute(
             """
             INSERT INTO backup_history (
-                file_name,
-                backup_type,
-                created_at,
-                created_by
+                file_name, backup_type, created_at, created_by
             )
             VALUES (?, ?, ?, ?)
             """,
@@ -1978,6 +1919,54 @@ def add_backup_history(
         conn.commit()
 
         return True
+
+    finally:
+        conn.close()
+
+
+def get_backup_history(limit=50):
+
+    conn = get_connection()
+
+    try:
+        rows = conn.execute(
+            """
+            SELECT *
+            FROM backup_history
+            ORDER BY id DESC
+            LIMIT ?
+            """,
+            (max(1, min(int(limit), 500)),)
+        ).fetchall()
+
+        return [dict(row) for row in rows]
+
+    finally:
+        conn.close()
+
+
+def has_backup_for_date(backup_type, date_value=None):
+
+    date_value = date_value or current_date()
+
+    conn = get_connection()
+
+    try:
+        row = conn.execute(
+            """
+            SELECT id
+            FROM backup_history
+            WHERE backup_type = ?
+              AND substr(created_at, 1, 10) = ?
+            LIMIT 1
+            """,
+            (
+                backup_type,
+                date_value
+            )
+        ).fetchone()
+
+        return row is not None
 
     finally:
         conn.close()
@@ -2020,12 +2009,11 @@ def create_database_backup(destination=None):
     source = get_connection()
 
     try:
-
         target = sqlite3.connect(destination)
 
         try:
-
             source.backup(target)
+            target.commit()
 
         finally:
             target.close()
@@ -2051,11 +2039,9 @@ def validate_backup_file(path):
         return False
 
     try:
-
         conn = sqlite3.connect(path)
 
         try:
-
             result = conn.execute(
                 "PRAGMA integrity_check"
             ).fetchone()
@@ -2088,7 +2074,6 @@ def validate_backup_file(path):
             conn.close()
 
     except sqlite3.Error:
-
         return False
 
 
@@ -2109,11 +2094,9 @@ def restore_database_backup(path):
     source = sqlite3.connect(path)
 
     try:
-
         target = get_connection()
 
         try:
-
             source.backup(target)
             target.commit()
 
