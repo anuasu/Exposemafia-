@@ -40,21 +40,13 @@ def force_join_keyboard():
 
     return markup([
         [
-            button("📢 MAIN CHANNEL", url=config.MAIN_CHANNEL_LINK,
-            style="primary"
-            )
-            
+            button("📢 MAIN CHANNEL", url=config.MAIN_CHANNEL_LINK)
         ],
         [
-            button("🛡 EXPOSE MAFIA CHANNEL", url=config.EXPOSE_CHANNEL_LINK, 
-            style="primary"
-            )
-            
+            button("🛡 EXPOSE MAFIA CHANNEL", url=config.EXPOSE_CHANNEL_LINK)
         ],
         [
-            button("👥 MAIN GROUP", url=config.MAIN_GROUP_LINK,
-            style="primary"
-            )
+            button("👥 MAIN GROUP", url=config.MAIN_GROUP_LINK)
         ],
         [
             button(
@@ -73,7 +65,6 @@ get_force_join_keyboard = force_join_keyboard
 # PUBLIC MAIN MENU
 # ==========================================
 
-
 def main_menu_keyboard():
 
     import config
@@ -83,14 +74,14 @@ def main_menu_keyboard():
             button(
                 "📝 CREATE REPORT",
                 callback="create_report",
-                style="success"
+                style="primary"
             )
         ],
         [
             button(
                 "⚖️ APPEAL",
                 callback="appeal_menu",
-                style="danger"
+                style="primary"
             )
         ],
         [
@@ -103,11 +94,10 @@ def main_menu_keyboard():
         [
             button(
                 "🤝 OFFICIAL MM",
-                url=config.OFFICIAL_MM_LINK,
-                style="success"
+                url=config.OFFICIAL_MM_LINK
             ),
             button(
-                "➕ ADD TO YOUR GROUP",
+                "➕ ADD TO GROUP",
                 callback="add_to_group",
                 style="primary"
             )
@@ -116,11 +106,10 @@ def main_menu_keyboard():
             button(
                 "📊 STATISTICS",
                 callback="public_statistics",
-                style="danger"
+                style="success"
             )
         ]
     ])
-
 
 get_main_menu = main_menu_keyboard
 
