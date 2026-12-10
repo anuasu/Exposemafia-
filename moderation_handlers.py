@@ -60,7 +60,9 @@ def is_admin(user_id):
 async def authorize_callback(query):
     """
     Checks private chat and admin permissions.
-    Answers callback exactly once.
+
+    Authorized callbacks are NOT answered here.
+    The individual handler answers them exactly once.
     """
 
     if not query.message:
@@ -84,13 +86,12 @@ async def authorize_callback(query):
         )
         return False
 
-    await query.answer()
     return True
 
 
 async def edit_message(query, text, markup=None):
     """
-    Supports both normal text messages and photo-caption panels.
+    Supports normal text messages and photo-caption panels.
     """
 
     try:
@@ -147,12 +148,41 @@ def back_keyboard():
     ])
 
 
-async def log_action(user_id, action, details=""):
+async def log_action(user, action, report_id, details=""):
+    """
+    Compatible with the existing database logging interface.
+
+    Reviewer name, username, ID and target Report ID are included
+    in details so the activity remains identifiable.
+    """
+
     try:
+        admin_id = int(user.id)
+
+        reviewer_name = (
+            getattr(user, "full_name", None)
+            or getattr(user, "first_name", None)
+            or "Unknown"
+        )
+
+        username = (
+            f"@{user.username}"
+            if getattr(user, "username", None)
+            else "No username"
+        )
+
+        log_details = (
+            f"Report ID: {report_id}\n"
+            f"Reviewer: {reviewer_name}\n"
+            f"Username: {username}\n"
+            f"Reviewer ID: {admin_id}\n"
+            f"Details: {details or 'N/A'}"
+        )
+
         database.log_admin_activity(
-            admin_id=int(user_id),
+            admin_id=admin_id,
             action=action,
-            details=details
+            details=log_details
         )
 
     except Exception:
@@ -185,6 +215,26 @@ async def notify_reporter(context, report, message):
         )
 
 
+async def show_duplicate_decision(query, report_id, status):
+    """
+    Displays the exact duplicate-decision alert.
+    """
+
+    if status == "Approved":
+        message = "This report has already been approved."
+
+    elif status == "Rejected":
+        message = "This report has already been rejected."
+
+    else:
+        message = "This report has already been reviewed."
+
+    await query.answer(
+        message,
+        show_alert=True
+    )
+
+
 # =====================================================
 # REPORT MANAGEMENT MENU
 # =====================================================
@@ -195,6 +245,8 @@ async def report_management(update, context):
 
     if not await authorize_callback(query):
         return
+
+    await query.answer()
 
     markup = InlineKeyboardMarkup([
         [
@@ -241,6 +293,8 @@ async def show_reports(update, context, status):
 
     if not await authorize_callback(query):
         return
+
+    await query.answer()
 
     try:
         reports = database.get_reports_by_status(status) or []
@@ -330,6 +384,8 @@ async def view_report(update, context):
 
     if not await authorize_callback(query):
         return
+
+    await query.answer()
 
     report_id = query.data.replace(
         "view_report_",
@@ -468,6 +524,8 @@ async def view_reporter(update, context):
     if not await authorize_callback(query):
         return
 
+    await query.answer()
+
     report_id = query.data.replace(
         "view_reporter_",
         "",
@@ -569,6 +627,11 @@ async def approve_report(update, context):
             "Unable to fetch report before approval"
         )
 
+        await query.answer(
+            "Unable to load report.",
+            show_alert=True
+        )
+
         await edit_message(
             query,
             "❌ Unable to load report.",
@@ -577,26 +640,25 @@ async def approve_report(update, context):
         return
 
     if not report:
-        await edit_message(
-            query,
-            "❌ Report not found.",
-            back_keyboard()
+        await query.answer(
+            "Report not found.",
+            show_alert=True
         )
         return
 
-    if report.get("status") != "Pending Approval":
+    current_status = report.get("status")
 
-        await edit_message(
+    if current_status != "Pending Approval":
+
+        await show_duplicate_decision(
             query,
-            (
-                "⚠️ <b>Report Already Reviewed</b>\n\n"
-                f"Report ID: <code>{esc(report_id)}</code>\n"
-                f"Current Status: <b>{esc(report.get('status'))}</b>"
-            ),
-            back_keyboard()
+            report_id,
+            current_status
         )
         return
 
+    # Atomic database update:
+    # Only one reviewer can change Pending Approval status.
     try:
         updated = database.update_report_status(
             report_id,
@@ -604,19 +666,21 @@ async def approve_report(update, context):
         )
 
         if not updated:
-            await edit_message(
+
+            latest_report = database.get_report(report_id) or {}
+            latest_status = latest_report.get("status")
+
+            await show_duplicate_decision(
                 query,
-                (
-                    "⚠️ <b>Report Status Changed</b>\n\n"
-                    "Another admin may have already reviewed "
-                    "this report. Please refresh the list."
-                ),
-                back_keyboard()
+                report_id,
+                latest_status
             )
             return
 
+        await query.answer("Report approved successfully.")
+
         await log_action(
-            query.from_user.id,
+            query.from_user,
             "APPROVE_REPORT",
             report_id
         )
@@ -626,17 +690,36 @@ async def approve_report(update, context):
         if not report:
             await edit_message(
                 query,
-                "✅ Report approved, but report details could not be reloaded.",
+                (
+                    "✅ Report approved, but report details "
+                    "could not be reloaded."
+                ),
                 back_keyboard()
             )
             return
 
-        # Publish approved report
+        # Publish approved report.
         try:
-            await channel_handlers.publish_exposure(
+            published = await channel_handlers.publish_exposure(
                 context,
                 report
             )
+
+            if not published:
+                logger.error(
+                    "Exposure publication returned False: %s",
+                    report_id
+                )
+
+                await context.bot.send_message(
+                    chat_id=query.from_user.id,
+                    text=(
+                        f"⚠️ Report <code>{esc(report_id)}</code> "
+                        "was approved, but channel publication failed.\n\n"
+                        "Please check bot permissions and channel configuration."
+                    ),
+                    parse_mode=ParseMode.HTML
+                )
 
         except Exception:
             logger.exception(
@@ -690,7 +773,7 @@ async def approve_report(update, context):
         await edit_message(
             query,
             (
-                "❌ <b>Unable to approve report.</b>\n\n"
+                "❌ <b>Unable to complete report approval.</b>\n\n"
                 "Please check the database logs."
             ),
             back_keyboard()
@@ -722,6 +805,11 @@ async def reject_report(update, context):
             "Unable to fetch report before rejection"
         )
 
+        await query.answer(
+            "Unable to load report.",
+            show_alert=True
+        )
+
         await edit_message(
             query,
             "❌ Unable to load report.",
@@ -730,23 +818,20 @@ async def reject_report(update, context):
         return
 
     if not report:
-        await edit_message(
-            query,
-            "❌ Report not found.",
-            back_keyboard()
+        await query.answer(
+            "Report not found.",
+            show_alert=True
         )
         return
 
-    if report.get("status") != "Pending Approval":
+    current_status = report.get("status")
 
-        await edit_message(
+    if current_status != "Pending Approval":
+
+        await show_duplicate_decision(
             query,
-            (
-                "⚠️ <b>Report Already Reviewed</b>\n\n"
-                f"Report ID: <code>{esc(report_id)}</code>\n"
-                f"Current Status: <b>{esc(report.get('status'))}</b>"
-            ),
-            back_keyboard()
+            report_id,
+            current_status
         )
         return
 
@@ -757,19 +842,21 @@ async def reject_report(update, context):
         )
 
         if not updated:
-            await edit_message(
+
+            latest_report = database.get_report(report_id) or {}
+            latest_status = latest_report.get("status")
+
+            await show_duplicate_decision(
                 query,
-                (
-                    "⚠️ <b>Report Status Changed</b>\n\n"
-                    "Another admin may have already reviewed "
-                    "this report. Please refresh the list."
-                ),
-                back_keyboard()
+                report_id,
+                latest_status
             )
             return
 
+        await query.answer("Report rejected successfully.")
+
         await log_action(
-            query.from_user.id,
+            query.from_user,
             "REJECT_REPORT",
             report_id
         )
@@ -805,7 +892,7 @@ async def reject_report(update, context):
         await edit_message(
             query,
             (
-                "❌ <b>Unable to reject report.</b>\n\n"
+                "❌ <b>Unable to complete report rejection.</b>\n\n"
                 "Please check the database logs."
             ),
             back_keyboard()
@@ -874,4 +961,6 @@ def register_moderation_handlers(application):
         )
     )
 
-    logger.info("Moderation handlers registered successfully.")
+    logger.info(
+        "Moderation handlers registered successfully."
+    )
