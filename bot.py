@@ -1,5 +1,11 @@
+# ==========================================
+# EXPOSE MAFIA - MAIN BOT
+# ==========================================
+
 import asyncio
 import logging
+
+from contextlib import suppress
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
@@ -14,7 +20,9 @@ from moderation_handlers import register_moderation_handlers
 from appeal_handlers import register_appeal_handlers
 
 
-# -------------------- LOGGING --------------------
+# ==========================================
+# LOGGING
+# ==========================================
 
 logging.basicConfig(
     format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
@@ -23,29 +31,43 @@ logging.basicConfig(
 
 logger = logging.getLogger(__name__)
 
-TIMEZONE = ZoneInfo(config.TIMEZONE)
+
+# ==========================================
+# TIMEZONE
+# ==========================================
+
+TIMEZONE = ZoneInfo(
+    getattr(config, "TIMEZONE", "Asia/Kolkata")
+)
 
 
-# -------------------- DAILY BACKUP --------------------
+# ==========================================
+# DAILY DATABASE BACKUP
+# ==========================================
 
 async def daily_backup_loop(application):
+
     """
-    Automatically creates a database backup every midnight.
-    Timezone is taken from config.py.
+    Automatically creates a database backup
+    at the configured time every day.
     """
 
     while True:
+
         try:
+
             now = datetime.now(TIMEZONE)
+
+            backup_time = datetime.strptime(
+                config.BACKUP_TIME,
+                "%H:%M"
+            ).time()
 
             tomorrow = now.date() + timedelta(days=1)
 
             next_backup = datetime.combine(
                 tomorrow,
-                datetime.strptime(
-                    config.BACKUP_TIME,
-                    "%H:%M"
-                ).time(),
+                backup_time,
                 tzinfo=TIMEZONE
             )
 
@@ -64,77 +86,118 @@ async def daily_backup_loop(application):
             backup_path = database.create_database_backup()
 
             if not backup_path:
-                raise RuntimeError("Backup function returned no file path.")
+                raise RuntimeError(
+                    "Backup function returned no file path."
+                )
 
-            for admin_id in config.SUPER_ADMIN_IDS:
+            logger.info(
+                "Automatic database backup created: %s",
+                backup_path
+            )
+
+            for admin_id in getattr(
+                config,
+                "SUPER_ADMIN_IDS",
+                []
+            ):
+
                 try:
+
                     with open(backup_path, "rb") as backup_file:
+
                         await application.bot.send_document(
                             chat_id=admin_id,
                             document=backup_file,
                             filename="expose_mafia_backup.db",
                             caption=(
                                 "🗄️ *Automatic Database Backup*\n\n"
-                                "Your daily Expose Mafia database backup "
-                                "has been created successfully."
+                                "Your daily Expose Mafia database "
+                                "backup has been created successfully."
                             ),
                             parse_mode="Markdown"
                         )
 
                 except Exception:
+
                     logger.exception(
                         "Could not send backup to admin %s",
                         admin_id
                     )
 
         except asyncio.CancelledError:
-            logger.info("Daily backup task stopped.")
+
+            logger.info(
+                "Daily backup task stopped."
+            )
+
             raise
 
         except Exception:
-            logger.exception("Daily backup failed.")
+
+            logger.exception(
+                "Daily database backup failed."
+            )
+
             await asyncio.sleep(60)
 
 
-# -------------------- POST INIT --------------------
+# ==========================================
+# POST INITIALIZATION
+# ==========================================
 
 async def post_init(application):
-    """
-    Initializes database and starts background backup task.
-    """
 
     database.init_db()
 
-    application.create_task(
+    logger.info(
+        "Database initialized successfully."
+    )
+
+    backup_task = application.create_task(
         daily_backup_loop(application),
         name="daily_database_backup"
     )
 
-    logger.info("Database initialized.")
-    logger.info("Daily backup scheduler started.")
+    application.bot_data["daily_backup_task"] = backup_task
+
+    logger.info(
+        "Daily backup scheduler started."
+    )
 
 
-# -------------------- POST SHUTDOWN --------------------
+# ==========================================
+# POST SHUTDOWN
+# ==========================================
 
 async def post_shutdown(application):
-    """
-    Stops background tasks safely.
-    """
 
-    for task in list(application._Application__create_task_tasks):
-        if not task.done():
-            task.cancel()
+    backup_task = application.bot_data.get(
+        "daily_backup_task"
+    )
 
-    logger.info("Bot shutdown completed.")
+    if backup_task and not backup_task.done():
+
+        backup_task.cancel()
+
+        with suppress(asyncio.CancelledError):
+            await backup_task
+
+    logger.info(
+        "Expose Mafia Bot shutdown completed."
+    )
 
 
-# -------------------- MAIN --------------------
+# ==========================================
+# MAIN
+# ==========================================
 
 def main():
 
-    if not config.BOT_TOKEN:
+    if not getattr(config, "BOT_TOKEN", None):
+
         raise RuntimeError(
-            "BOT_TOKEN is missing. Set it in hosting environment variables."
+            "BOT_TOKEN is missing. "
+            "Set it in your hosting environment."
         )
 
     application = (
@@ -145,25 +208,44 @@ def main():
         .build()
     )
 
-    # Public user handlers
+    # Register user handlers.
+
     register_handlers(application)
 
-    # Admin panel handlers
+    # Register admin handlers.
+
     register_admin_handlers(application)
 
-    # Report moderation handlers
+    # Register moderation handlers.
+
     register_moderation_handlers(application)
 
-    # Appeal moderation handlers
+    # Register appeal handlers.
+
     register_appeal_handlers(application)
 
-    logger.info("All handlers registered.")
-    logger.info("Expose Mafia Bot is starting...")
+    logger.info(
+        "All handlers registered successfully."
+    )
+
+    logger.info(
+        "Expose Mafia Bot is starting..."
+    )
 
     application.run_polling(
-        allowed_updates=["message", "callback_query", "chat_member", "my_chat_member"]
+        allowed_updates=[
+            "message",
+            "callback_query",
+            "chat_member",
+            "my_chat_member"
+        ]
     )
 
 
+# ==========================================
+# RUN BOT
+# ==========================================
+
 if __name__ == "__main__":
+
     main()
