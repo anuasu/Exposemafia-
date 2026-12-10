@@ -1,7 +1,11 @@
 import logging
 import html
 
-from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup
+from telegram import (
+    Update,
+    InlineKeyboardButton,
+    InlineKeyboardMarkup
+)
 from telegram.constants import ParseMode
 from telegram.error import TelegramError
 from telegram.ext import (
@@ -29,22 +33,66 @@ def esc(value):
 
 
 def is_super_admin(user_id):
-    return user_id in config.SUPER_ADMIN_IDS
+    try:
+        return int(user_id) in {
+            int(admin_id)
+            for admin_id in config.SUPER_ADMIN_IDS
+        }
+    except (TypeError, ValueError):
+        return False
 
 
 def is_moderator(user_id):
     try:
-        return database.is_moderator(user_id)
+        return database.is_moderator(int(user_id))
     except Exception:
         logger.exception("Moderator permission check failed")
         return False
 
 
 def is_admin(user_id):
-    return is_super_admin(user_id) or is_moderator(user_id)
+    return (
+        is_super_admin(user_id)
+        or is_moderator(user_id)
+    )
+
+
+async def authorize_callback(query):
+    """
+    Checks private chat and admin permissions.
+    Answers callback exactly once.
+    """
+
+    if not query.message:
+        await query.answer(
+            "Invalid request.",
+            show_alert=True
+        )
+        return False
+
+    if query.message.chat.type != "private":
+        await query.answer(
+            "Please use the bot in private chat.",
+            show_alert=True
+        )
+        return False
+
+    if not is_admin(query.from_user.id):
+        await query.answer(
+            "You are not authorized.",
+            show_alert=True
+        )
+        return False
+
+    await query.answer()
+    return True
 
 
 async def edit_message(query, text, markup=None):
+    """
+    Supports both normal text messages and photo-caption panels.
+    """
+
     try:
         await query.edit_message_text(
             text=text,
@@ -52,16 +100,34 @@ async def edit_message(query, text, markup=None):
             parse_mode=ParseMode.HTML,
             disable_web_page_preview=True
         )
+        return
+
     except TelegramError:
-        try:
-            await query.message.reply_text(
-                text=text,
-                reply_markup=markup,
-                parse_mode=ParseMode.HTML,
-                disable_web_page_preview=True
-            )
-        except TelegramError:
-            logger.exception("Unable to display moderation message")
+        pass
+
+    try:
+        await query.edit_message_caption(
+            caption=text,
+            reply_markup=markup,
+            parse_mode=ParseMode.HTML
+        )
+        return
+
+    except TelegramError:
+        pass
+
+    try:
+        await query.message.reply_text(
+            text=text,
+            reply_markup=markup,
+            parse_mode=ParseMode.HTML,
+            disable_web_page_preview=True
+        )
+
+    except TelegramError:
+        logger.exception(
+            "Unable to display moderation message"
+        )
 
 
 def back_keyboard():
@@ -84,21 +150,34 @@ def back_keyboard():
 async def log_action(user_id, action, details=""):
     try:
         database.log_admin_activity(
-            admin_id=user_id,
+            admin_id=int(user_id),
             action=action,
             details=details
         )
+
     except Exception:
-        logger.exception("Admin activity logging failed")
+        logger.exception(
+            "Admin activity logging failed"
+        )
 
 
 async def notify_reporter(context, report, message):
+
+    if not report:
+        return
+
+    reporter_id = report.get("reporter_id")
+
+    if not reporter_id:
+        return
+
     try:
         await context.bot.send_message(
-            chat_id=report["reporter_id"],
+            chat_id=int(reporter_id),
             text=message,
             parse_mode=ParseMode.HTML
         )
+
     except TelegramError:
         logger.exception(
             "Could not notify reporter for %s",
@@ -113,13 +192,8 @@ async def notify_reporter(context, report, message):
 async def report_management(update, context):
 
     query = update.callback_query
-    await query.answer()
 
-    if not is_admin(query.from_user.id):
-        await query.answer(
-            "You are not authorized.",
-            show_alert=True
-        )
+    if not await authorize_callback(query):
         return
 
     markup = InlineKeyboardMarkup([
@@ -164,23 +238,21 @@ async def report_management(update, context):
 async def show_reports(update, context, status):
 
     query = update.callback_query
-    await query.answer()
 
-    if not is_admin(query.from_user.id):
-        await query.answer(
-            "You are not authorized.",
-            show_alert=True
-        )
+    if not await authorize_callback(query):
         return
 
     try:
         reports = database.get_reports_by_status(status) or []
+
     except Exception:
-        logger.exception("Unable to fetch reports")
+        logger.exception(
+            "Unable to fetch reports"
+        )
 
         await edit_message(
             query,
-            "Unable to load reports.",
+            "❌ Unable to load reports.",
             back_keyboard()
         )
         return
@@ -188,7 +260,7 @@ async def show_reports(update, context, status):
     if not reports:
         await edit_message(
             query,
-            f"No {esc(status)} reports found.",
+            f"No <b>{esc(status)}</b> reports found.",
             back_keyboard()
         )
         return
@@ -199,9 +271,12 @@ async def show_reports(update, context, status):
 
         report_id = report.get("report_id")
 
+        if not report_id:
+            continue
+
         rows.append([
             InlineKeyboardButton(
-                f"{report_id}",
+                f"📄 {report_id}",
                 callback_data=f"view_report_{report_id}"
             )
         ])
@@ -222,15 +297,27 @@ async def show_reports(update, context, status):
 
 
 async def pending_reports(update, context):
-    await show_reports(update, context, "Pending Approval")
+    await show_reports(
+        update,
+        context,
+        "Pending Approval"
+    )
 
 
 async def approved_reports(update, context):
-    await show_reports(update, context, "Approved")
+    await show_reports(
+        update,
+        context,
+        "Approved"
+    )
 
 
 async def rejected_reports(update, context):
-    await show_reports(update, context, "Rejected")
+    await show_reports(
+        update,
+        context,
+        "Rejected"
+    )
 
 
 # =====================================================
@@ -240,47 +327,74 @@ async def rejected_reports(update, context):
 async def view_report(update, context):
 
     query = update.callback_query
-    await query.answer()
 
-    if not is_admin(query.from_user.id):
-        await query.answer(
-            "You are not authorized.",
-            show_alert=True
-        )
+    if not await authorize_callback(query):
         return
 
-    report_id = query.data.replace("view_report_", "", 1)
+    report_id = query.data.replace(
+        "view_report_",
+        "",
+        1
+    )
 
-    report = database.get_report(report_id)
+    try:
+        report = database.get_report(report_id)
+
+    except Exception:
+        logger.exception(
+            "Unable to fetch report %s",
+            report_id
+        )
+
+        await edit_message(
+            query,
+            "❌ Unable to load report details.",
+            back_keyboard()
+        )
+        return
 
     if not report:
         await edit_message(
             query,
-            "Report not found.",
+            "❌ Report not found.",
             back_keyboard()
         )
         return
 
     scammer_chat_id = report.get("scammer_chat_id")
     username = report.get("scammer_username")
-    username_text = f"@{esc(username.lstrip('@'))}" if username else "Not provided"
+
+    username_text = (
+        f"@{esc(str(username).lstrip('@'))}"
+        if username
+        else "Not provided"
+    )
+
     chat_id_text = (
-        f'<a href="tg://openmessage?user_id={esc(scammer_chat_id)}">'
-        f'{esc(scammer_chat_id)}</a>'
-        if scammer_chat_id else "Not provided"
+        f'<code>{esc(scammer_chat_id)}</code>'
+        if scammer_chat_id
+        else "Not provided"
     )
 
     text = (
         "<b>📄 Report Details</b>\n\n"
-        f"<b>Report ID:</b> <code>{esc(report.get('report_id'))}</code>\n"
+        f"<b>Report ID:</b> "
+        f"<code>{esc(report.get('report_id'))}</code>\n"
         f"<b>Status:</b> {esc(report.get('status'))}\n\n"
-        f"<b>Reporter ID:</b> <code>{esc(report.get('reporter_id'))}</code>\n"
+
+        f"<b>Reporter ID:</b> "
+        f"<code>{esc(report.get('reporter_id'))}</code>\n"
+
         f"<b>Reported Username:</b> {username_text}\n"
         f"<b>Reported Chat ID:</b> {chat_id_text}\n"
         f"<b>Display Name:</b> {esc(report.get('scammer_name'))}\n\n"
+
         f"<b>Amount:</b> {esc(report.get('amount'))} "
         f"{esc(report.get('currency'))}\n"
-        f"<b>Description:</b>\n{esc(report.get('description'))}\n\n"
+
+        f"<b>Description:</b>\n"
+        f"{esc(report.get('description'))}\n\n"
+
         f"<b>Proof:</b> {esc(report.get('proof_link'))}\n"
         f"<b>Created:</b> {esc(report.get('created_at'))}"
     )
@@ -306,6 +420,7 @@ async def view_report(update, context):
         ])
 
     if report.get("status") == "Pending Approval":
+
         rows.append([
             keyboards.button(
                 "✅ APPROVE REPORT",
@@ -326,6 +441,7 @@ async def view_report(update, context):
             style="success"
         )
     ])
+
     rows.append([
         keyboards.button(
             "⬅️ REPORT MANAGEMENT",
@@ -348,23 +464,36 @@ async def view_report(update, context):
 async def view_reporter(update, context):
 
     query = update.callback_query
-    await query.answer()
 
-    if not is_admin(query.from_user.id):
-        await query.answer(
-            "You are not authorized.",
-            show_alert=True
+    if not await authorize_callback(query):
+        return
+
+    report_id = query.data.replace(
+        "view_reporter_",
+        "",
+        1
+    )
+
+    try:
+        report = database.get_report(report_id)
+
+    except Exception:
+        logger.exception(
+            "Unable to fetch reporter report"
+        )
+
+        await edit_message(
+            query,
+            "❌ Unable to load reporter details.",
+            back_keyboard()
         )
         return
 
-    report_id = query.data.replace("view_reporter_", "", 1)
-
-    report = database.get_report(report_id)
-
     if not report:
-        await query.answer(
-            "Report not found.",
-            show_alert=True
+        await edit_message(
+            query,
+            "❌ Report not found.",
+            back_keyboard()
         )
         return
 
@@ -372,20 +501,31 @@ async def view_reporter(update, context):
 
     try:
         user = database.get_user(reporter_id)
+
     except Exception:
+        logger.exception(
+            "Unable to fetch user %s",
+            reporter_id
+        )
         user = None
 
     if user:
-        username = user.get("username", "N/A")
-        first_name = user.get("first_name", "N/A")
+        username = user.get("username") or "N/A"
+        first_name = user.get("first_name") or "N/A"
     else:
         username = "N/A"
         first_name = "N/A"
 
+    username_text = (
+        f"@{esc(str(username).lstrip('@'))}"
+        if username != "N/A"
+        else "N/A"
+    )
+
     text = (
         "<b>👤 Reporter Details</b>\n\n"
-        f"<b>User ID:</b> <code>{reporter_id}</code>\n"
-        f"<b>Username:</b> @{esc(username)}\n"
+        f"<b>User ID:</b> <code>{esc(reporter_id)}</code>\n"
+        f"<b>Username:</b> {username_text}\n"
         f"<b>First Name:</b> {esc(first_name)}\n"
         f"<b>Report ID:</b> <code>{esc(report_id)}</code>"
     )
@@ -411,44 +551,67 @@ async def view_reporter(update, context):
 async def approve_report(update, context):
 
     query = update.callback_query
-    await query.answer()
 
-    if not is_admin(query.from_user.id):
-        await query.answer(
-            "You are not authorized.",
-            show_alert=True
+    if not await authorize_callback(query):
+        return
+
+    report_id = query.data.replace(
+        "approve_report_",
+        "",
+        1
+    )
+
+    try:
+        report = database.get_report(report_id)
+
+    except Exception:
+        logger.exception(
+            "Unable to fetch report before approval"
+        )
+
+        await edit_message(
+            query,
+            "❌ Unable to load report.",
+            back_keyboard()
         )
         return
 
-    report_id = query.data.replace("approve_report_", "", 1)
-
-    report = database.get_report(report_id)
-
     if not report:
-        await query.answer(
-            "Report not found.",
-            show_alert=True
+        await edit_message(
+            query,
+            "❌ Report not found.",
+            back_keyboard()
         )
         return
 
     if report.get("status") != "Pending Approval":
-        await query.answer(
-            "This report has already been reviewed.",
-            show_alert=True
+
+        await edit_message(
+            query,
+            (
+                "⚠️ <b>Report Already Reviewed</b>\n\n"
+                f"Report ID: <code>{esc(report_id)}</code>\n"
+                f"Current Status: <b>{esc(report.get('status'))}</b>"
+            ),
+            back_keyboard()
         )
         return
 
     try:
-
         updated = database.update_report_status(
             report_id,
             "Approved"
         )
 
         if not updated:
-            await query.answer(
-                "Report status changed. Refresh the report list.",
-                show_alert=True
+            await edit_message(
+                query,
+                (
+                    "⚠️ <b>Report Status Changed</b>\n\n"
+                    "Another admin may have already reviewed "
+                    "this report. Please refresh the list."
+                ),
+                back_keyboard()
             )
             return
 
@@ -458,10 +621,17 @@ async def approve_report(update, context):
             report_id
         )
 
-        # Fetch updated report
         report = database.get_report(report_id)
 
-        # Publish to exposure channel
+        if not report:
+            await edit_message(
+                query,
+                "✅ Report approved, but report details could not be reloaded.",
+                back_keyboard()
+            )
+            return
+
+        # Publish approved report
         try:
             await channel_handlers.publish_exposure(
                 context,
@@ -474,15 +644,21 @@ async def approve_report(update, context):
                 report_id
             )
 
-            await context.bot.send_message(
-                chat_id=query.from_user.id,
-                text=(
-                    f"Report {esc(report_id)} was approved, "
-                    "but channel publication failed. "
-                    "Please check bot permissions and channel configuration."
-                ),
-                parse_mode=ParseMode.HTML
-            )
+            try:
+                await context.bot.send_message(
+                    chat_id=query.from_user.id,
+                    text=(
+                        f"⚠️ Report <code>{esc(report_id)}</code> "
+                        "was approved, but channel publication failed.\n\n"
+                        "Please check bot permissions and channel configuration."
+                    ),
+                    parse_mode=ParseMode.HTML
+                )
+
+            except TelegramError:
+                logger.exception(
+                    "Unable to notify admin about publication failure"
+                )
 
         await notify_reporter(
             context,
@@ -500,17 +676,24 @@ async def approve_report(update, context):
             (
                 "✅ <b>Report Approved</b>\n\n"
                 f"Report ID: <code>{esc(report_id)}</code>\n"
-                "Status: Approved"
+                "Status: <b>Approved</b>"
             ),
             back_keyboard()
         )
 
     except Exception:
-        logger.exception("Report approval failed")
+        logger.exception(
+            "Report approval failed: %s",
+            report_id
+        )
 
-        await query.answer(
-            "Unable to approve report.",
-            show_alert=True
+        await edit_message(
+            query,
+            (
+                "❌ <b>Unable to approve report.</b>\n\n"
+                "Please check the database logs."
+            ),
+            back_keyboard()
         )
 
 
@@ -521,44 +704,67 @@ async def approve_report(update, context):
 async def reject_report(update, context):
 
     query = update.callback_query
-    await query.answer()
 
-    if not is_admin(query.from_user.id):
-        await query.answer(
-            "You are not authorized.",
-            show_alert=True
+    if not await authorize_callback(query):
+        return
+
+    report_id = query.data.replace(
+        "reject_report_",
+        "",
+        1
+    )
+
+    try:
+        report = database.get_report(report_id)
+
+    except Exception:
+        logger.exception(
+            "Unable to fetch report before rejection"
+        )
+
+        await edit_message(
+            query,
+            "❌ Unable to load report.",
+            back_keyboard()
         )
         return
 
-    report_id = query.data.replace("reject_report_", "", 1)
-
-    report = database.get_report(report_id)
-
     if not report:
-        await query.answer(
-            "Report not found.",
-            show_alert=True
+        await edit_message(
+            query,
+            "❌ Report not found.",
+            back_keyboard()
         )
         return
 
     if report.get("status") != "Pending Approval":
-        await query.answer(
-            "This report has already been reviewed.",
-            show_alert=True
+
+        await edit_message(
+            query,
+            (
+                "⚠️ <b>Report Already Reviewed</b>\n\n"
+                f"Report ID: <code>{esc(report_id)}</code>\n"
+                f"Current Status: <b>{esc(report.get('status'))}</b>"
+            ),
+            back_keyboard()
         )
         return
 
     try:
-
         updated = database.update_report_status(
             report_id,
             "Rejected"
         )
 
         if not updated:
-            await query.answer(
-                "Report status changed. Refresh the report list.",
-                show_alert=True
+            await edit_message(
+                query,
+                (
+                    "⚠️ <b>Report Status Changed</b>\n\n"
+                    "Another admin may have already reviewed "
+                    "this report. Please refresh the list."
+                ),
+                back_keyboard()
             )
             return
 
@@ -585,17 +791,24 @@ async def reject_report(update, context):
             (
                 "❌ <b>Report Rejected</b>\n\n"
                 f"Report ID: <code>{esc(report_id)}</code>\n"
-                "Status: Rejected"
+                "Status: <b>Rejected</b>"
             ),
             back_keyboard()
         )
 
     except Exception:
-        logger.exception("Report rejection failed")
+        logger.exception(
+            "Report rejection failed: %s",
+            report_id
+        )
 
-        await query.answer(
-            "Unable to reject report.",
-            show_alert=True
+        await edit_message(
+            query,
+            (
+                "❌ <b>Unable to reject report.</b>\n\n"
+                "Please check the database logs."
+            ),
+            back_keyboard()
         )
 
 
@@ -660,3 +873,5 @@ def register_moderation_handlers(application):
             pattern=r"^view_report_.+$"
         )
     )
+
+    logger.info("Moderation handlers registered successfully.")
