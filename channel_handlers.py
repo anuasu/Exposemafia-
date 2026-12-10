@@ -122,13 +122,22 @@ async def publish_exposure(context, report):
 # -------------------- APPEAL CLEARED MESSAGE --------------------
 
 def build_appeal_cleared_text(report):
-    """Clean HTML caption shown after an appeal has been approved."""
-    report_id = report.get("report_id") or report.get("id") or "N/A"
+    """Build the requested cleared notice with username, name and chat ID."""
+    username = (report.get("scammer_username") or "").strip().lstrip("@")
+    display_name = (
+        report.get("display_name")
+        or report.get("scammer_display_name")
+        or report.get("scammer_name")
+        or "Unknown"
+    )
+    chat_id = report.get("scammer_chat_id") or "N/A"
+    username_text = f"@{escape(username)}" if username else "N/A"
     return (
-        "✅ <b>THIS GUY IS NOT A SCAMMER</b>\n\n"
-        f"🆔 <b>Report ID:</b> <code>{escape(str(report_id))}</code>\n\n"
-        "This account has been reviewed and cleared after appeal.\n"
-        "The previous exposure has been removed."
+        "✅ <b>This guy is not a scammer</b>\n\n"
+        f"<b>Username:</b> {username_text}\n"
+        f"<b>Name:</b> {escape(str(display_name))}\n"
+        f"<b>Chat ID:</b> <code>[{escape(str(chat_id))}]</code>\n\n"
+        "This account has been reviewed and cleared after appeal."
     )
 
 
