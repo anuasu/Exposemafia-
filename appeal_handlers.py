@@ -45,7 +45,7 @@ def appeal_list_keyboard(appeals):
     for appeal in appeals:
         appeal_id = appeal.get("appeal_id")
 
-        if appeal_id is not None:
+        if appeal_id:
             keyboard.append([
                 InlineKeyboardButton(
                     f"Appeal #{appeal_id}",
@@ -166,7 +166,7 @@ async def view_appeal(
         text += (
             f"\n\n📄 *Related Report:*\n"
             f"Username: @{report.get('scammer_username') or 'Unknown'}\n"
-            f"Report ID: `{report.get('id')}`"
+            f"Report ID: `{report.get('report_id')}`"
         )
 
     await query.edit_message_text(
@@ -184,8 +184,6 @@ async def view_appeal_report(
     context: ContextTypes.DEFAULT_TYPE
 ):
     query = update.callback_query
-    await query.answer()
-
     if not await admin_only(update):
         return
 
@@ -205,7 +203,7 @@ async def view_appeal_report(
 
     text = (
         f"📄 *RELATED REPORT*\n\n"
-        f"🆔 Report ID: `{report.get('id')}`\n"
+        f"🆔 Report ID: `{report.get('report_id')}`\n"
         f"👤 Username: @{report.get('scammer_username') or 'Unknown'}\n"
         f"Name: {report.get('scammer_name') or 'Unknown'}\n"
         f"💰 Amount: {report.get('amount', 'N/A')} "
@@ -216,6 +214,8 @@ async def view_appeal_report(
         f"🔗 Proof:\n"
         f"{report.get('proof_link') or 'Not provided'}"
     )
+
+    await query.answer()
 
     await query.edit_message_text(
         text,
@@ -239,8 +239,6 @@ async def approve_appeal(
     context: ContextTypes.DEFAULT_TYPE
 ):
     query = update.callback_query
-    await query.answer()
-
     if not await admin_only(update):
         return
 
@@ -309,6 +307,8 @@ async def approve_appeal(
         f"Approved appeal #{appeal_id}"
     )
 
+    await query.answer()
+
     await query.edit_message_text(
         f"✅ Appeal #{appeal_id} approved successfully."
     )
@@ -321,8 +321,6 @@ async def reject_appeal(
     context: ContextTypes.DEFAULT_TYPE
 ):
     query = update.callback_query
-    await query.answer()
-
     if not await admin_only(update):
         return
 
@@ -377,6 +375,8 @@ async def reject_appeal(
         f"Rejected appeal #{appeal_id}"
     )
 
+    await query.answer()
+
     await query.edit_message_text(
         f"❌ Appeal #{appeal_id} rejected."
     )
@@ -389,34 +389,34 @@ def register_appeal_handlers(application):
     application.add_handler(
         CallbackQueryHandler(
             pending_appeals,
-            pattern=r"^(appeal_management|pending_appeals)$"
+            pattern=r"^(pending_appeals|appeal_management)$"
         )
     )
 
     application.add_handler(
         CallbackQueryHandler(
             view_appeal_report,
-            pattern=r"^view_appeal_report_EA-\d+$"
+            pattern=r"^view_appeal_report_[A-Za-z0-9-]+$"
         )
     )
 
     application.add_handler(
         CallbackQueryHandler(
             approve_appeal,
-            pattern=r"^approve_appeal_EA-\d+$"
+            pattern=r"^approve_appeal_[A-Za-z0-9-]+$"
         )
     )
 
     application.add_handler(
         CallbackQueryHandler(
             reject_appeal,
-            pattern=r"^reject_appeal_EA-\d+$"
+            pattern=r"^reject_appeal_[A-Za-z0-9-]+$"
         )
     )
 
     application.add_handler(
         CallbackQueryHandler(
             view_appeal,
-            pattern=r"^view_appeal_EA-\d+$"
+            pattern=r"^view_appeal_[A-Za-z0-9-]+$"
         )
     )
