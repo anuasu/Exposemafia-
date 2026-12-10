@@ -291,15 +291,26 @@ async def log_admin_action(
         )
 
 
+# =====================================================
+# BROADCAST USER ID HELPER - FIXED
+# =====================================================
+
 def get_user_id_from_row(user):
 
+    # database.get_all_users() returns integer IDs.
+    if isinstance(user, int):
+        return user
+
+    # Dictionary support.
     if isinstance(user, dict):
         return user.get("user_id")
 
+    # SQLite Row / dictionary-like support.
     try:
         return user["user_id"]
 
     except (TypeError, KeyError, IndexError):
+
         try:
             return user[0]
 
@@ -316,9 +327,12 @@ def get_activity_value(activity, key, index=None):
         return activity[key]
 
     except (TypeError, KeyError, IndexError):
+
         if index is not None:
+
             try:
                 return activity[index]
+
             except (TypeError, IndexError):
                 pass
 
@@ -530,39 +544,27 @@ async def admin_activity_log(update, context):
         for activity in activities:
 
             admin_id = get_activity_value(
-                activity,
-                "admin_id",
-                0
+                activity, "admin_id", 0
             )
 
             admin_username = get_activity_value(
-                activity,
-                "admin_username",
-                1
+                activity, "admin_username", 1
             )
 
             action = get_activity_value(
-                activity,
-                "action",
-                2
+                activity, "action", 2
             )
 
             target_id = get_activity_value(
-                activity,
-                "target_id",
-                3
+                activity, "target_id", 3
             )
 
             details = get_activity_value(
-                activity,
-                "details",
-                4
+                activity, "details", 4
             )
 
             created_at = get_activity_value(
-                activity,
-                "created_at",
-                5
+                activity, "created_at", 5
             )
 
             lines.extend([
@@ -577,7 +579,6 @@ async def admin_activity_log(update, context):
 
         text = "\n".join(lines)
 
-        # Telegram message length protection.
         if len(text) > 4000:
             text = text[:3900] + "\n\n<i>Log shortened.</i>"
 
@@ -1042,6 +1043,7 @@ async def confirm_broadcast(update, context):
         "Broadcast started."
     )
 
+    # Fetch registered users from database.
     users = database.get_all_users() or []
 
     unique_ids = set()
@@ -1053,6 +1055,7 @@ async def confirm_broadcast(update, context):
 
         try:
             user_id = int(raw_id)
+
         except (TypeError, ValueError):
             continue
 
@@ -1081,6 +1084,7 @@ async def confirm_broadcast(update, context):
 
     try:
         delay = max(0, float(delay))
+
     except (TypeError, ValueError):
         delay = 0.05
 
@@ -1797,16 +1801,12 @@ async def admin_text_router(update, context):
 
 def register_admin_handlers(application):
 
-    # Admin command
-
     application.add_handler(
         CommandHandler(
             "admin",
             admin_panel
         )
     )
-
-    # Main panel
 
     application.add_handler(
         CallbackQueryHandler(
@@ -1967,8 +1967,7 @@ def register_admin_handlers(application):
         )
     )
 
-    # Admin photo and document handlers.
-    # Group 1 keeps these separate from the public message router.
+    # Photo handler
 
     application.add_handler(
         MessageHandler(
@@ -1978,6 +1977,8 @@ def register_admin_handlers(application):
         group=1
     )
 
+    # Document handler
+
     application.add_handler(
         MessageHandler(
             filters.Document.ALL,
@@ -1986,7 +1987,7 @@ def register_admin_handlers(application):
         group=1
     )
 
-    # Admin text router.
+    # Text handler
 
     application.add_handler(
         MessageHandler(
