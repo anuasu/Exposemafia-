@@ -88,6 +88,31 @@ def private_admin_only(update):
     )
 
 
+def private_super_admin_only(update):
+
+    return bool(
+        update.effective_chat
+        and update.effective_chat.type == "private"
+        and update.effective_user
+        and is_super_admin(update.effective_user.id)
+    )
+
+
+def get_admin_name(user):
+
+    if user.username:
+        return f"@{user.username}"
+
+    name = " ".join(
+        part for part in [
+            user.first_name,
+            user.last_name
+        ] if part
+    )
+
+    return name or str(user.id)
+
+
 def admin_keyboard(super_admin=False):
 
     rows = [
@@ -111,8 +136,8 @@ def admin_keyboard(super_admin=False):
         ],
         [
             InlineKeyboardButton(
-                "📢 Broadcast",
-                callback_data="broadcast_menu"
+                "📜 Admin Activity Log",
+                callback_data="admin_activity_log"
             )
         ],
     ]
@@ -120,6 +145,12 @@ def admin_keyboard(super_admin=False):
     if super_admin:
 
         rows.extend([
+            [
+                InlineKeyboardButton(
+                    "📢 Broadcast",
+                    callback_data="broadcast_menu"
+                )
+            ],
             [
                 InlineKeyboardButton(
                     "👮 Moderator Management",
@@ -218,14 +249,39 @@ async def log_admin_action(
     context,
     admin_id,
     action,
-    details=""
+    details="",
+    target_id=None
 ):
 
     try:
 
+        user = None
+
+        try:
+            user = await context.bot.get_chat(admin_id)
+        except TelegramError:
+            pass
+
+        username = (
+            f"@{user.username}"
+            if user and user.username
+            else (
+                " ".join(
+                    part for part in [
+                        user.first_name,
+                        user.last_name
+                    ] if part
+                )
+                if user
+                else str(admin_id)
+            )
+        )
+
         database.log_admin_activity(
-            admin_id=admin_id,
+            admin_id=int(admin_id),
+            admin_username=username,
             action=action,
+            target_id=target_id,
             details=details
         )
 
@@ -249,6 +305,24 @@ def get_user_id_from_row(user):
 
         except (TypeError, IndexError):
             return None
+
+
+def get_activity_value(activity, key, index=None):
+
+    if isinstance(activity, dict):
+        return activity.get(key)
+
+    try:
+        return activity[key]
+
+    except (TypeError, KeyError, IndexError):
+        if index is not None:
+            try:
+                return activity[index]
+            except (TypeError, IndexError):
+                pass
+
+    return None
 
 
 # =====================================================
@@ -335,7 +409,7 @@ async def close_admin(update, context):
 
     query = update.callback_query
 
-    if not is_admin(query.from_user.id):
+    if not private_admin_only(update):
         await deny(query)
         return
 
@@ -356,7 +430,7 @@ async def cancel_admin_action(update, context):
 
     query = update.callback_query
 
-    if not is_admin(query.from_user.id):
+    if not private_admin_only(update):
         await deny(query)
         return
 
@@ -388,7 +462,7 @@ async def dashboard(update, context):
 
     query = update.callback_query
 
-    if not is_admin(query.from_user.id):
+    if not private_admin_only(update):
         await deny(query)
         return
 
@@ -418,6 +492,115 @@ async def dashboard(update, context):
 
 
 # =====================================================
+# ADMIN ACTIVITY LOG
+# =====================================================
+
+async def admin_activity_log(update, context):
+
+    query = update.callback_query
+
+    if not private_admin_only(update):
+        await deny(query)
+        return
+
+    await query.answer()
+
+    try:
+
+        activities = database.get_admin_activity(
+            limit=30
+        ) or []
+
+        if not activities:
+
+            await show_admin_message(
+                query,
+                "<b>📜 Admin Activity Log</b>\n\n"
+                "No admin activity has been recorded yet.",
+                admin_back_keyboard()
+            )
+
+            return
+
+        lines = [
+            "<b>📜 Admin Activity Log</b>",
+            "<i>Latest 30 activities</i>\n"
+        ]
+
+        for activity in activities:
+
+            admin_id = get_activity_value(
+                activity,
+                "admin_id",
+                0
+            )
+
+            admin_username = get_activity_value(
+                activity,
+                "admin_username",
+                1
+            )
+
+            action = get_activity_value(
+                activity,
+                "action",
+                2
+            )
+
+            target_id = get_activity_value(
+                activity,
+                "target_id",
+                3
+            )
+
+            details = get_activity_value(
+                activity,
+                "details",
+                4
+            )
+
+            created_at = get_activity_value(
+                activity,
+                "created_at",
+                5
+            )
+
+            lines.extend([
+                "━━━━━━━━━━━━━━",
+                f"👤 Reviewer: <b>{esc(admin_username or 'Unknown')}</b>",
+                f"🆔 Admin ID: <code>{esc(admin_id)}</code>",
+                f"⚙️ Action: <b>{esc(action)}</b>",
+                f"🎯 Target ID: <code>{esc(target_id or 'N/A')}</code>",
+                f"📝 Details: {esc(details or 'N/A')}",
+                f"🕒 Time: <code>{esc(created_at or 'N/A')}</code>"
+            ])
+
+        text = "\n".join(lines)
+
+        # Telegram message length protection.
+        if len(text) > 4000:
+            text = text[:3900] + "\n\n<i>Log shortened.</i>"
+
+        await show_admin_message(
+            query,
+            text,
+            admin_back_keyboard()
+        )
+
+    except Exception:
+
+        logger.exception(
+            "Unable to load admin activity log"
+        )
+
+        await show_admin_message(
+            query,
+            "Unable to load admin activity log. Check server logs.",
+            admin_back_keyboard()
+        )
+
+
+# =====================================================
 # MODERATOR MANAGEMENT
 # =====================================================
 
@@ -425,7 +608,7 @@ async def moderator_management(update, context):
 
     query = update.callback_query
 
-    if not is_super_admin(query.from_user.id):
+    if not private_super_admin_only(update):
         await deny(query)
         return
 
@@ -476,7 +659,7 @@ async def add_moderator(update, context):
 
     query = update.callback_query
 
-    if not is_super_admin(query.from_user.id):
+    if not private_super_admin_only(update):
         await deny(query)
         return
 
@@ -495,7 +678,7 @@ async def moderator_list(update, context):
 
     query = update.callback_query
 
-    if not is_super_admin(query.from_user.id):
+    if not private_super_admin_only(update):
         await deny(query)
         return
 
@@ -558,7 +741,7 @@ async def super_admin_list(update, context):
 
     query = update.callback_query
 
-    if not is_super_admin(query.from_user.id):
+    if not private_super_admin_only(update):
         await deny(query)
         return
 
@@ -590,7 +773,7 @@ async def remove_moderator(update, context):
 
     query = update.callback_query
 
-    if not is_super_admin(query.from_user.id):
+    if not private_super_admin_only(update):
         await deny(query)
         return
 
@@ -639,11 +822,9 @@ async def select_remove_moderator(update, context):
 
     query = update.callback_query
 
-    if not is_super_admin(query.from_user.id):
+    if not private_super_admin_only(update):
         await deny(query)
         return
-
-    await query.answer()
 
     try:
 
@@ -659,6 +840,8 @@ async def select_remove_moderator(update, context):
         )
 
         return
+
+    await query.answer()
 
     if is_super_admin(user_id):
 
@@ -697,7 +880,7 @@ async def confirm_remove_moderator(update, context):
 
     query = update.callback_query
 
-    if not is_super_admin(query.from_user.id):
+    if not private_super_admin_only(update):
         await deny(query)
         return
 
@@ -736,7 +919,8 @@ async def confirm_remove_moderator(update, context):
             context,
             query.from_user.id,
             "REMOVE_MODERATOR",
-            str(user_id)
+            str(user_id),
+            target_id=str(user_id)
         )
 
         await show_admin_message(
@@ -764,7 +948,7 @@ async def broadcast_menu(update, context):
 
     query = update.callback_query
 
-    if not is_admin(query.from_user.id):
+    if not private_super_admin_only(update):
         await deny(query)
         return
 
@@ -783,7 +967,7 @@ async def broadcast_menu(update, context):
 
 async def receive_broadcast(update, context):
 
-    if not private_admin_only(update):
+    if not private_super_admin_only(update):
         return
 
     if context.user_data.get("admin_state") != "broadcast_message":
@@ -830,18 +1014,15 @@ async def confirm_broadcast(update, context):
 
     query = update.callback_query
 
-    if not is_admin(query.from_user.id):
+    if not private_super_admin_only(update):
         await deny(query)
         return
 
-    await query.answer()
-
     if context.user_data.get("admin_state") != "broadcast_confirm":
 
-        await show_admin_message(
-            query,
+        await query.answer(
             "Broadcast session expired.",
-            admin_back_keyboard()
+            show_alert=True
         )
 
         return
@@ -850,31 +1031,60 @@ async def confirm_broadcast(update, context):
 
     if not text:
 
-        await show_admin_message(
-            query,
+        await query.answer(
             "No broadcast message found.",
-            admin_back_keyboard()
+            show_alert=True
         )
 
         return
 
+    await query.answer(
+        "Broadcast started."
+    )
+
     users = database.get_all_users() or []
 
+    unique_ids = set()
+    user_ids = []
+
+    for user in users:
+
+        raw_id = get_user_id_from_row(user)
+
+        try:
+            user_id = int(raw_id)
+        except (TypeError, ValueError):
+            continue
+
+        if user_id <= 0 or user_id in unique_ids:
+            continue
+
+        unique_ids.add(user_id)
+        user_ids.append(user_id)
+
+    total = len(user_ids)
     success = 0
     failed = 0
 
     await show_admin_message(
         query,
-        "⏳ Broadcast started. Please wait..."
+        "⏳ Broadcast started.\n\n"
+        f"👥 Registered recipients: <b>{total}</b>\n"
+        "Please wait..."
     )
 
-    for user in users:
+    delay = getattr(
+        config,
+        "BROADCAST_DELAY",
+        0.05
+    )
 
-        user_id = get_user_id_from_row(user)
+    try:
+        delay = max(0, float(delay))
+    except (TypeError, ValueError):
+        delay = 0.05
 
-        if not user_id:
-            failed += 1
-            continue
+    for user_id in user_ids:
 
         try:
 
@@ -885,30 +1095,50 @@ async def confirm_broadcast(update, context):
 
             success += 1
 
-        except TelegramError:
+        except TelegramError as error:
+
             failed += 1
 
-        await asyncio.sleep(
-            getattr(config, "BROADCAST_DELAY", 0.05)
-        )
+            logger.warning(
+                "Broadcast delivery failed for user %s: %s",
+                user_id,
+                error
+            )
+
+        except Exception:
+
+            failed += 1
+
+            logger.exception(
+                "Unexpected broadcast error for user %s",
+                user_id
+            )
+
+        if delay:
+            await asyncio.sleep(delay)
 
     context.user_data.pop("admin_state", None)
     context.user_data.pop("broadcast_text", None)
 
-    await query.message.reply_text(
+    result = (
         "<b>✅ Broadcast Completed</b>\n\n"
-        f"👤 Total Users: <b>{len(users)}</b>\n"
+        f"👥 Total Recipients: <b>{total}</b>\n"
         f"✅ Successful: <b>{success}</b>\n"
-        f"❌ Failed: <b>{failed}</b>",
-        parse_mode=ParseMode.HTML,
-        reply_markup=admin_back_keyboard()
+        f"❌ Failed: <b>{failed}</b>\n"
+        f"📊 Completed: <b>{success + failed}/{total}</b>"
+    )
+
+    await show_admin_message(
+        query,
+        result,
+        admin_back_keyboard()
     )
 
     await log_admin_action(
         context,
         query.from_user.id,
         "BROADCAST",
-        f"Success: {success}, Failed: {failed}"
+        f"Total: {total}, Success: {success}, Failed: {failed}"
     )
 
 
@@ -920,7 +1150,7 @@ async def backup_menu(update, context):
 
     query = update.callback_query
 
-    if not is_super_admin(query.from_user.id):
+    if not private_super_admin_only(update):
         await deny(query)
         return
 
@@ -959,7 +1189,7 @@ async def create_backup(update, context):
 
     query = update.callback_query
 
-    if not is_super_admin(query.from_user.id):
+    if not private_super_admin_only(update):
         await deny(query)
         return
 
@@ -1037,7 +1267,7 @@ async def restore_backup(update, context):
 
     query = update.callback_query
 
-    if not is_super_admin(query.from_user.id):
+    if not private_super_admin_only(update):
         await deny(query)
         return
 
@@ -1056,10 +1286,7 @@ async def restore_backup(update, context):
 
 async def receive_restore_backup(update, context):
 
-    if not private_admin_only(update):
-        return
-
-    if not is_super_admin(update.effective_user.id):
+    if not private_super_admin_only(update):
         return
 
     if context.user_data.get("admin_state") != "restore_backup":
@@ -1152,7 +1379,7 @@ async def confirm_restore(update, context):
 
     query = update.callback_query
 
-    if not is_super_admin(query.from_user.id):
+    if not private_super_admin_only(update):
         await deny(query)
         return
 
@@ -1226,7 +1453,7 @@ async def banner_management(update, context):
 
     query = update.callback_query
 
-    if not is_super_admin(query.from_user.id):
+    if not private_super_admin_only(update):
         await deny(query)
         return
 
@@ -1289,7 +1516,7 @@ async def set_banner(update, context):
 
     query = update.callback_query
 
-    if not is_super_admin(query.from_user.id):
+    if not private_super_admin_only(update):
         await deny(query)
         return
 
@@ -1331,7 +1558,7 @@ async def remove_banner(update, context):
 
     query = update.callback_query
 
-    if not is_super_admin(query.from_user.id):
+    if not private_super_admin_only(update):
         await deny(query)
         return
 
@@ -1401,10 +1628,7 @@ async def remove_banner(update, context):
 
 async def receive_banner_photo(update, context):
 
-    if not private_admin_only(update):
-        return
-
-    if not is_super_admin(update.effective_user.id):
+    if not private_super_admin_only(update):
         return
 
     state = context.user_data.get("admin_state")
@@ -1524,7 +1748,8 @@ async def admin_text_router(update, context):
                 context,
                 update.effective_user.id,
                 "ADD_MODERATOR",
-                str(user_id)
+                str(user_id),
+                target_id=str(user_id)
             )
 
             await update.message.reply_text(
@@ -1554,6 +1779,9 @@ async def admin_text_router(update, context):
     # -----------------------------
 
     if state == "broadcast_message":
+
+        if not is_super_admin(update.effective_user.id):
+            return
 
         await receive_broadcast(
             update,
@@ -1607,6 +1835,15 @@ def register_admin_handlers(application):
         CallbackQueryHandler(
             dashboard,
             pattern=r"^dashboard$"
+        )
+    )
+
+    # Activity Log
+
+    application.add_handler(
+        CallbackQueryHandler(
+            admin_activity_log,
+            pattern=r"^admin_activity_log$"
         )
     )
 
