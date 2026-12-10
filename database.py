@@ -247,17 +247,41 @@ def init_db():
             "INTEGER"
         )
 
-        # Additive migrations for older appeal tables. Never reset existing data.
+        # Additive migrations for appeal fields used by the current appeal flow.
+        # These preserve existing rows and do not reset the database.
         ensure_column(conn, "appeals", "appeal_id", "TEXT")
-        ensure_column(conn, "appeals", "report_id", "TEXT")
-        ensure_column(conn, "appeals", "user_id", "INTEGER")
         ensure_column(conn, "appeals", "description", "TEXT")
         ensure_column(conn, "appeals", "exposure_link", "TEXT")
         ensure_column(conn, "appeals", "status", "TEXT DEFAULT 'Pending'")
-        ensure_column(conn, "appeals", "review_note", "TEXT")
-        ensure_column(conn, "appeals", "reviewed_by", "INTEGER")
         ensure_column(conn, "appeals", "created_at", "TEXT")
         ensure_column(conn, "appeals", "updated_at", "TEXT")
+
+        # Backfill stable IDs for legacy appeal rows before creating the unique index.
+        legacy_appeals = conn.execute(
+            "SELECT id FROM appeals WHERE appeal_id IS NULL OR appeal_id = '' ORDER BY id"
+        ).fetchall()
+        for legacy in legacy_appeals:
+            conn.execute(
+                "UPDATE appeals SET appeal_id = ? WHERE id = ?",
+                (f"EA-{legacy['id']:05d}", legacy["id"])
+            )
+        conn.execute(
+            "CREATE UNIQUE INDEX IF NOT EXISTS idx_appeals_appeal_id ON appeals(appeal_id)"
+        )
+
+        ensure_column(
+            conn,
+            "appeals",
+            "review_note",
+            "TEXT"
+        )
+
+        ensure_column(
+            conn,
+            "appeals",
+            "reviewed_by",
+            "INTEGER"
+        )
 
         conn.executescript("""
 
@@ -1024,80 +1048,83 @@ def create_appeal(
     description,
     exposure_link
 ):
-    """Create an appeal for the submitting user's own approved report.
 
-    Uses a transaction and keeps the public EA-00001 appeal ID format.
-    """
     conn = get_connection()
-    try:
-        conn.execute("BEGIN IMMEDIATE")
 
-        # Ensure the submitting user exists for databases created by older
-        # bot versions where user registration may not have completed.
-        conn.execute(
-            """
-            INSERT OR IGNORE INTO users (user_id, joined_at)
-            VALUES (?, ?)
-            """,
-            (user_id, current_time())
-        )
+    try:
+
+        conn.execute("BEGIN IMMEDIATE")
 
         report = conn.execute(
             """
-            SELECT report_id, reporter_id, status
+            SELECT *
             FROM reports
-            WHERE CAST(report_id AS TEXT) = CAST(? AS TEXT)
-            LIMIT 1
+            WHERE report_id = ?
+              AND reporter_id = ?
+              AND status = 'Approved'
             """,
-            (str(report_id),)
+            (
+                report_id,
+                user_id
+            )
         ).fetchone()
 
-        if report is None:
-            raise ValueError(f"Report {report_id} was not found.")
-
-        if int(report["reporter_id"]) != int(user_id):
-            raise ValueError("You can only appeal your own report.")
-
-        if str(report["status"] or "").strip().casefold() != "approved":
-            raise ValueError("Only approved reports can be appealed.")
+        if not report:
+            raise ValueError(
+                "Report not found or appeal is not allowed."
+            )
 
         pending = conn.execute(
             """
             SELECT id
             FROM appeals
-            WHERE CAST(report_id AS TEXT) = CAST(? AS TEXT)
-              AND LOWER(COALESCE(status, 'Pending')) = 'pending'
-            LIMIT 1
+            WHERE report_id = ?
+              AND status = 'Pending'
             """,
-            (str(report_id),)
+            (report_id,)
         ).fetchone()
 
         if pending:
-            raise ValueError("A pending appeal already exists for this report.")
+            raise ValueError(
+                "A pending appeal already exists."
+            )
 
         appeal_id = generate_appeal_id(conn)
-        now = current_time()
 
         conn.execute(
             """
             INSERT INTO appeals (
-                appeal_id, report_id, user_id, description, exposure_link,
-                status, created_at, updated_at
+                appeal_id,
+                report_id,
+                user_id,
+                description,
+                exposure_link,
+                status,
+                created_at,
+                updated_at
             )
             VALUES (?, ?, ?, ?, ?, 'Pending', ?, ?)
             """,
             (
-                appeal_id, str(report_id), int(user_id), description,
-                exposure_link, now, now
+                appeal_id,
+                report_id,
+                user_id,
+                description,
+                exposure_link,
+                current_time(),
+                current_time()
             )
         )
 
         conn.commit()
+
         return appeal_id
 
     except Exception:
+
         conn.rollback()
         raise
+
     finally:
         conn.close()
 
@@ -1105,23 +1132,6 @@ def create_appeal(
 # ==========================================
 # APPEAL FETCH
 # ==========================================
-
-def get_pending_appeals():
-    """Return pending appeals using their public appeal_id (for callback data)."""
-    conn = get_connection()
-    try:
-        rows = conn.execute(
-            """
-            SELECT *
-            FROM appeals
-            WHERE status = 'Pending'
-            ORDER BY id DESC
-            """
-        ).fetchall()
-        return [dict(row) for row in rows]
-    finally:
-        conn.close()
-
 
 def get_appeal(appeal_id):
 
