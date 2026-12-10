@@ -13,20 +13,19 @@ def button(text, callback=None, url=None, style=None):
 
     kwargs = {}
 
-    if callback:
+    if callback is not None:
         kwargs["callback_data"] = callback
 
-    if url:
+    if url is not None:
         kwargs["url"] = url
 
-    if style:
+    if style is not None:
         kwargs["style"] = style
 
     return InlineKeyboardButton(text, **kwargs)
 
 
 def markup(rows):
-
     return InlineKeyboardMarkup(rows)
 
 
@@ -40,13 +39,22 @@ def force_join_keyboard():
 
     return markup([
         [
-            button("📢 Main Channel", url=config.MAIN_CHANNEL_LINK)
+            button(
+                "📢 Main Channel",
+                url=config.MAIN_CHANNEL_LINK
+            )
         ],
         [
-            button("🛡 Expose Mafia", url=config.EXPOSE_CHANNEL_LINK)
+            button(
+                "🛡 Expose Mafia",
+                url=config.EXPOSE_CHANNEL_LINK
+            )
         ],
         [
-            button("👥 Main Group", url=config.MAIN_GROUP_LINK)
+            button(
+                "👥 Main Group",
+                url=config.MAIN_GROUP_LINK
+            )
         ],
         [
             button(
@@ -577,7 +585,9 @@ def admin_report_notification_keyboard(report):
         ]
     ]
 
-    if proof_link and proof_link.startswith(("https://", "http://")):
+    if proof_link and proof_link.startswith(
+        ("https://", "http://")
+    ):
 
         rows.append([
             button(
@@ -672,7 +682,7 @@ def remove_moderator_keyboard(moderators):
         rows.append([
             button(
                 f"➖ {user_id}",
-                callback=f"select_remove_moderator_{user_id}",
+                callback=f"remove_mod_{user_id}",
                 style="danger"
             )
         ])
@@ -840,42 +850,6 @@ def banner_management_keyboard():
                 "🗑 REMOVE WELCOME BANNER",
                 callback="remove_welcome_banner",
                 style="danger"
-            )
-        ],
-        [
-            button(
-                "⬅ ADMIN PANEL",
-                callback="admin_panel",
-                style="primary"
-            )
-        ]
-    ])
-
-
-# ==========================================
-
-def group_management_keyboard():
-
-    return markup([
-        [
-            button(
-                "➕ ADD GROUP",
-                callback="add_group",
-                style="success"
-            )
-        ],
-        [
-            button(
-                "➖ REMOVE GROUP",
-                callback="remove_group",
-                style="danger"
-            )
-        ],
-        [
-            button(
-                "👥 GROUP LIST",
-                callback="group_list",
-                style="primary"
             )
         ],
         [
