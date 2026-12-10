@@ -3,7 +3,7 @@ import html
 import re
 import sqlite3
 
-from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup, InputMediaPhoto, ReplyKeyboardRemove
+from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup, InputMediaPhoto
 from telegram.constants import ParseMode
 from telegram.error import TelegramError
 from telegram.ext import (
@@ -105,14 +105,14 @@ def currency_keyboard():
     return InlineKeyboardMarkup([
         [
             InlineKeyboardButton("INR", callback_data="currency_INR", style="primary"),
-            InlineKeyboardButton("USD", callback_data="currency_USD", style="primary"),
+            InlineKeyboardButton("USD", callback_data="currency_USD", style="success"),
         ],
         [
             InlineKeyboardButton("USDT", callback_data="currency_USDT", style="primary"),
-            InlineKeyboardButton("EUR", callback_data="currency_EUR", style="primary"),
+            InlineKeyboardButton("EUR", callback_data="currency_EUR", style="success"),
         ],
         [
-            InlineKeyboardButton("GBP", callback_data="currency_GBP", style="success"),
+            InlineKeyboardButton("GBP", callback_data="currency_GBP", style="primary"),
         ],
         [
             InlineKeyboardButton("❌ Cancel", callback_data="cancel", style="danger")
@@ -339,13 +339,6 @@ async def start(update, context):
 
     if not await private_only(update):
         return
-
-    # Remove any old persistent reply keyboard (for example, old admin
-    # panel buttons) before showing the current inline menu.
-    await update.effective_message.reply_text(
-        "⁠",
-        reply_markup=ReplyKeyboardRemove()
-    )
 
     user = update.effective_user
 
