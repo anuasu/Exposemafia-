@@ -40,24 +40,20 @@ def force_join_keyboard():
 
     return markup([
         [
-            button(
-                "📢 Main Channel",
-                url=config.MAIN_CHANNEL_LINK,
-                style="primary"
+            button("📢 MAIN CHANNEL", url=config.MAIN_CHANNEL_LINK,
+            style="primary"
             )
+            
         ],
         [
-            button(
-                "🛡 Expose Mafia",
-                url=config.EXPOSE_CHANNEL_LINK,
-                style="primary"
+            button("🛡 EXPOSE MAFIA CHANNEL", url=config.EXPOSE_CHANNEL_LINK, 
+            style="primary"
             )
+            
         ],
         [
-            button(
-                "👥 Main Group",
-                url=config.MAIN_GROUP_LINK,
-                style="primary"
+            button("👥 MAIN GROUP", url=config.MAIN_GROUP_LINK,
+            style="primary"
             )
         ],
         [
@@ -110,7 +106,7 @@ def main_menu_keyboard():
                 style="success"
             ),
             button(
-                "👥 ADD GROUP",
+                "➕ ADD TO YOUR GROUP",
                 callback="add_to_group",
                 style="primary"
             )
@@ -366,7 +362,6 @@ def search_keyboard():
 
 def add_to_group_keyboard():
     """Create a Telegram deep link that lets users add this bot to their own group."""
-
     return markup([
         [
             button(
