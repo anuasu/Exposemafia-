@@ -17,7 +17,7 @@ if not BOT_TOKEN:
         "in your hosting Environment Variables."
     )
 
-BOT_USERNAME = "sfmafiabot"
+BOT_USERNAME = "exposemafiabot"
 
 
 # ==========================================
@@ -47,15 +47,15 @@ MAIN_GROUP_LINK = "https://t.me/sftoolgc"
 # PUBLIC EXPOSURE CHANNEL
 # ==========================================
 
-EXPOSURE_LIVE_CHANNEL_ID = -1006074598917
-EXPOSURE_LIVE_CHANNEL_LINK = "https://t.me/+PTMwDfU_KRY4ZTQ1"
+EXPOSURE_LIVE_CHANNEL_ID = -1003040006163
+EXPOSURE_LIVE_CHANNEL_LINK = "https://t.me/ExposeMafia"
 
 
 # ==========================================
 # OFFICIAL LINKS
 # ==========================================
 
-OFFICIAL_MM_LINK = "https://t.me/rounakmm"
+OFFICIAL_MM_LINK = "https://t.me/EagleMiddleUpdates"
 COMMUNITY_LINK = "https://t.me/sf_army"
 
 
