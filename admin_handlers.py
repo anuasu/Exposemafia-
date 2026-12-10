@@ -124,12 +124,6 @@ def admin_keyboard(super_admin=False):
             ],
             [
                 InlineKeyboardButton(
-                    "👥 Group Management",
-                    callback_data="group_management"
-                )
-            ],
-            [
-                InlineKeyboardButton(
                     "💾 Backup & Restore",
                     callback_data="backup_menu"
                 )
@@ -1877,36 +1871,6 @@ def register_admin_handlers(application):
         CallbackQueryHandler(
             confirm_restore,
             pattern=r"^confirm_restore$"
-        )
-    )
-
-    # Groups
-
-    application.add_handler(
-        CallbackQueryHandler(
-            group_management,
-            pattern=r"^group_management$"
-        )
-    )
-
-    application.add_handler(
-        CallbackQueryHandler(
-            add_group,
-            pattern=r"^add_group$"
-        )
-    )
-
-    application.add_handler(
-        CallbackQueryHandler(
-            remove_group,
-            pattern=r"^remove_group$"
-        )
-    )
-
-    application.add_handler(
-        CallbackQueryHandler(
-            group_list,
-            pattern=r"^group_list$"
         )
     )
 
