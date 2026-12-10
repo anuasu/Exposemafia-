@@ -40,13 +40,13 @@ def force_join_keyboard():
 
     return markup([
         [
-            button("📢 Main Channel", url=config.MAIN_CHANNEL_LINK, style="primary")
+            button("📢 Main Channel", url=config.MAIN_CHANNEL_LINK)
         ],
         [
-            button("🛡 Expose Mafia", url=config.EXPOSE_CHANNEL_LINK, style="danger")
+            button("🛡 Expose Mafia", url=config.EXPOSE_CHANNEL_LINK)
         ],
         [
-            button("👥 Main Group", url=config.MAIN_GROUP_LINK, style="success")
+            button("👥 Main Group", url=config.MAIN_GROUP_LINK)
         ],
         [
             button(
@@ -74,14 +74,14 @@ def main_menu_keyboard():
             button(
                 "📝 CREATE REPORT",
                 callback="create_report",
-                style="success"
+                style="primary"
             )
         ],
         [
             button(
                 "⚖️ APPEAL",
                 callback="appeal_menu",
-                style="danger"
+                style="primary"
             )
         ],
         [
@@ -94,20 +94,18 @@ def main_menu_keyboard():
         [
             button(
                 "🤝 OFFICIAL MM",
-                url=config.OFFICIAL_MM_LINK,
-                style="success"
+                url=config.OFFICIAL_MM_LINK
             ),
             button(
                 "👥 ADD GROUP",
-                callback="add_to_group",
-                style="primary"
+                callback="add_to_group"
             )
         ],
         [
             button(
                 "📊 STATISTICS",
                 callback="public_statistics",
-                style="danger"
+                style="success"
             )
         ]
     ])
@@ -191,7 +189,7 @@ def report_skip_keyboard():
             button(
                 "⏭ SKIP",
                 callback="skip_report_field",
-                style="success"
+                style="primary"
             )
         ],
         [
@@ -353,25 +351,14 @@ def search_keyboard():
 # ==========================================
 
 def add_to_group_keyboard():
-    """Let a user add this bot to any group where they can add bots."""
-    import config
 
-    bot_username = getattr(config, "BOT_USERNAME", "sfmafiabot").lstrip("@")
-    add_to_group_url = f"https://t.me/{bot_username}?startgroup=true"
+    import config
 
     return markup([
         [
             button(
-                "🟢 ADD BOT TO YOUR GROUP",
-                url=add_to_group_url,
-                style="success"
-            )
-        ],
-        [
-            button(
-                "👥 OPEN OFFICIAL COMMUNITY",
-                url=config.MAIN_GROUP_LINK,
-                style="primary"
+                "👥 OPEN MAIN GROUP",
+                url=config.MAIN_GROUP_LINK
             )
         ],
         back_button()
@@ -388,7 +375,7 @@ def admin_panel_keyboard(super_admin=True):
         [
             button(
                 "📊 DASHBOARD",
-                callback="admin_dashboard",
+                callback="dashboard",
                 style="primary"
             )
         ],
@@ -396,21 +383,21 @@ def admin_panel_keyboard(super_admin=True):
             button(
                 "📋 REPORT MANAGEMENT",
                 callback="report_management",
-                style="success"
+                style="primary"
             )
         ],
         [
             button(
                 "⚖️ APPEAL MANAGEMENT",
                 callback="appeal_management",
-                style="danger"
+                style="primary"
             )
         ],
         [
             button(
                 "📢 BROADCAST",
                 callback="broadcast_menu",
-                style="success"
+                style="primary"
             )
         ]
     ]
@@ -429,14 +416,14 @@ def admin_panel_keyboard(super_admin=True):
                 button(
                     "🖼 BANNER MANAGEMENT",
                     callback="banner_management",
-                    style="danger"
+                    style="primary"
                 )
             ],
             [
                 button(
                     "👥 GROUP MANAGEMENT",
                     callback="group_management",
-                    style="success"
+                    style="primary"
                 )
             ],
             [
@@ -473,7 +460,7 @@ def dashboard_keyboard():
         [
             button(
                 "🔄 REFRESH",
-                callback="admin_dashboard",
+                callback="dashboard",
                 style="success"
             )
         ],
@@ -592,28 +579,17 @@ def admin_report_notification_keyboard(report):
             button(
                 "👤 VIEW REPORTER",
                 callback=f"view_reporter_{report_id}",
-                style="success"
+                style="primary"
             )
         ]
     ]
-
-    scammer_chat_id = report.get("scammer_chat_id")
-    if scammer_chat_id:
-        rows.append([
-            button(
-                "🔎 VIEW SCAMMER ACCOUNT",
-                url=f"tg://openmessage?user_id={scammer_chat_id}",
-                style="primary"
-            )
-        ])
 
     if proof_link and proof_link.startswith(("https://", "http://")):
 
         rows.append([
             button(
                 "📎 VIEW PROOF",
-                url=proof_link,
-                style="primary"
+                url=proof_link
             )
         ])
 
