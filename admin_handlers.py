@@ -50,12 +50,22 @@ def esc(value):
 
 
 def is_super_admin(user_id):
-    return user_id in config.SUPER_ADMIN_IDS
+    try:
+        user_id = int(user_id)
+
+        return user_id in [
+            int(admin_id)
+            for admin_id in config.SUPER_ADMIN_IDS
+        ]
+
+    except (TypeError, ValueError):
+        return False
 
 
 def is_moderator(user_id):
     try:
-        return database.is_moderator(user_id)
+        return database.is_moderator(int(user_id))
+
     except Exception:
         logger.exception("Moderator check failed")
         return False
@@ -191,7 +201,9 @@ async def show_admin_message(
             )
 
         except TelegramError:
-            logger.exception("Unable to display admin message")
+            logger.exception(
+                "Unable to display admin message"
+            )
 
 
 async def deny(query):
@@ -218,7 +230,9 @@ async def log_admin_action(
         )
 
     except Exception:
-        logger.exception("Admin activity logging failed")
+        logger.exception(
+            "Admin activity logging failed"
+        )
 
 
 def get_user_id_from_row(user):
@@ -226,7 +240,15 @@ def get_user_id_from_row(user):
     if isinstance(user, dict):
         return user.get("user_id")
 
-    return user[0]
+    try:
+        return user["user_id"]
+
+    except (TypeError, KeyError, IndexError):
+        try:
+            return user[0]
+
+        except (TypeError, IndexError):
+            return None
 
 
 # =====================================================
@@ -238,15 +260,15 @@ async def admin_panel(update, context):
     if update.callback_query:
 
         query = update.callback_query
-        await query.answer()
-
         user_id = query.from_user.id
 
     else:
 
         user_id = update.effective_user.id
 
-    if update.effective_chat.type != "private":
+    if not update.effective_chat or (
+        update.effective_chat.type != "private"
+    ):
 
         if update.effective_message:
 
@@ -254,12 +276,15 @@ async def admin_panel(update, context):
                 "Please use the admin panel in private chat."
             )
 
+        if update.callback_query:
+            await query.answer()
+
         return
 
     if not is_admin(user_id):
 
         if update.callback_query:
-            await deny(update.callback_query)
+            await deny(query)
 
         elif update.effective_message:
 
@@ -268,6 +293,9 @@ async def admin_panel(update, context):
             )
 
         return
+
+    if update.callback_query:
+        await query.answer()
 
     role = (
         "Super Admin"
@@ -306,11 +334,12 @@ async def admin_panel(update, context):
 async def close_admin(update, context):
 
     query = update.callback_query
-    await query.answer()
 
     if not is_admin(query.from_user.id):
         await deny(query)
         return
+
+    await query.answer()
 
     try:
         await query.message.delete()
@@ -326,11 +355,12 @@ async def close_admin(update, context):
 async def cancel_admin_action(update, context):
 
     query = update.callback_query
-    await query.answer()
 
     if not is_admin(query.from_user.id):
         await deny(query)
         return
+
+    await query.answer()
 
     for key in [
         "admin_state",
@@ -357,11 +387,12 @@ async def cancel_admin_action(update, context):
 async def dashboard(update, context):
 
     query = update.callback_query
-    await query.answer()
 
     if not is_admin(query.from_user.id):
         await deny(query)
         return
+
+    await query.answer()
 
     stats = database.get_dashboard_stats() or {}
 
@@ -376,8 +407,7 @@ async def dashboard(update, context):
         f"❌ Rejected Reports: <b>{stats.get('rejected_reports', 0)}</b>\n"
         f"🛡 Appeal Cleared: <b>{stats.get('appeal_cleared_reports', 0)}</b>\n"
         f"📩 Pending Appeals: <b>{stats.get('pending_appeals', 0)}</b>\n"
-        f"👮 Moderators: <b>{len(moderators)}</b>\n"
-        f"👥 Managed Groups: <b>{stats.get('total_groups', 0)}</b>"
+        f"👮 Moderators: <b>{len(moderators)}</b>"
     )
 
     await show_admin_message(
@@ -394,11 +424,12 @@ async def dashboard(update, context):
 async def moderator_management(update, context):
 
     query = update.callback_query
-    await query.answer()
 
     if not is_super_admin(query.from_user.id):
         await deny(query)
         return
+
+    await query.answer()
 
     markup = InlineKeyboardMarkup([
         [
@@ -435,7 +466,8 @@ async def moderator_management(update, context):
 
     await show_admin_message(
         query,
-        "<b>👮 Moderator Management</b>\n\nSelect an option:",
+        "<b>👮 Moderator Management</b>\n\n"
+        "Select an option:",
         markup
     )
 
@@ -443,11 +475,12 @@ async def moderator_management(update, context):
 async def add_moderator(update, context):
 
     query = update.callback_query
-    await query.answer()
 
     if not is_super_admin(query.from_user.id):
         await deny(query)
         return
+
+    await query.answer()
 
     context.user_data["admin_state"] = "add_moderator"
 
@@ -461,11 +494,12 @@ async def add_moderator(update, context):
 async def moderator_list(update, context):
 
     query = update.callback_query
-    await query.answer()
 
     if not is_super_admin(query.from_user.id):
         await deny(query)
         return
+
+    await query.answer()
 
     moderators = database.get_all_moderators() or []
 
@@ -474,7 +508,14 @@ async def moderator_list(update, context):
         await show_admin_message(
             query,
             "No moderators found.",
-            admin_back_keyboard()
+            InlineKeyboardMarkup([
+                [
+                    InlineKeyboardButton(
+                        "⬅️ Back",
+                        callback_data="admin_management"
+                    )
+                ]
+            ])
         )
 
         return
@@ -484,16 +525,19 @@ async def moderator_list(update, context):
     for moderator in moderators:
 
         user_id = moderator.get("user_id")
-
         username = moderator.get("username")
 
         if username:
+
             lines.append(
-                f"• <code>{user_id}</code> — @{esc(username)}"
+                f"• <code>{esc(user_id)}</code> — "
+                f"@{esc(username)}"
             )
+
         else:
+
             lines.append(
-                f"• <code>{user_id}</code>"
+                f"• <code>{esc(user_id)}</code>"
             )
 
     await show_admin_message(
@@ -513,18 +557,19 @@ async def moderator_list(update, context):
 async def super_admin_list(update, context):
 
     query = update.callback_query
-    await query.answer()
 
     if not is_super_admin(query.from_user.id):
         await deny(query)
         return
+
+    await query.answer()
 
     lines = ["<b>👑 Super Admins</b>\n"]
 
     for user_id in config.SUPER_ADMIN_IDS:
 
         lines.append(
-            f"• <code>{user_id}</code>"
+            f"• <code>{esc(user_id)}</code>"
         )
 
     await show_admin_message(
@@ -544,11 +589,12 @@ async def super_admin_list(update, context):
 async def remove_moderator(update, context):
 
     query = update.callback_query
-    await query.answer()
 
     if not is_super_admin(query.from_user.id):
         await deny(query)
         return
+
+    await query.answer()
 
     moderators = database.get_all_moderators() or []
 
@@ -592,16 +638,17 @@ async def remove_moderator(update, context):
 async def select_remove_moderator(update, context):
 
     query = update.callback_query
-    await query.answer()
 
     if not is_super_admin(query.from_user.id):
         await deny(query)
         return
 
+    await query.answer()
+
     try:
 
         user_id = int(
-            query.data.replace("remove_mod_", "")
+            query.data.replace("remove_mod_", "", 1)
         )
 
     except ValueError:
@@ -609,6 +656,15 @@ async def select_remove_moderator(update, context):
         await query.answer(
             "Invalid user ID.",
             show_alert=True
+        )
+
+        return
+
+    if is_super_admin(user_id):
+
+        await show_admin_message(
+            query,
+            "Super Admin cannot be removed as a Moderator."
         )
 
         return
@@ -640,11 +696,12 @@ async def select_remove_moderator(update, context):
 async def confirm_remove_moderator(update, context):
 
     query = update.callback_query
-    await query.answer()
 
     if not is_super_admin(query.from_user.id):
         await deny(query)
         return
+
+    await query.answer()
 
     user_id = context.user_data.pop(
         "pending_remove_moderator",
@@ -706,11 +763,12 @@ async def confirm_remove_moderator(update, context):
 async def broadcast_menu(update, context):
 
     query = update.callback_query
-    await query.answer()
 
     if not is_admin(query.from_user.id):
         await deny(query)
         return
+
+    await query.answer()
 
     context.user_data["admin_state"] = "broadcast_message"
 
@@ -725,7 +783,7 @@ async def broadcast_menu(update, context):
 
 async def receive_broadcast(update, context):
 
-    if not is_admin(update.effective_user.id):
+    if not private_admin_only(update):
         return
 
     if context.user_data.get("admin_state") != "broadcast_message":
@@ -734,9 +792,12 @@ async def receive_broadcast(update, context):
     message = update.message
 
     if not message or not message.text:
-        await message.reply_text(
-            "Please send a text message for broadcast."
-        )
+
+        if message:
+            await message.reply_text(
+                "Please send a text message for broadcast."
+            )
+
         return
 
     context.user_data["broadcast_text"] = message.text
@@ -768,11 +829,12 @@ async def receive_broadcast(update, context):
 async def confirm_broadcast(update, context):
 
     query = update.callback_query
-    await query.answer()
 
     if not is_admin(query.from_user.id):
         await deny(query)
         return
+
+    await query.answer()
 
     if context.user_data.get("admin_state") != "broadcast_confirm":
 
@@ -857,11 +919,12 @@ async def confirm_broadcast(update, context):
 async def backup_menu(update, context):
 
     query = update.callback_query
-    await query.answer()
 
     if not is_super_admin(query.from_user.id):
         await deny(query)
         return
+
+    await query.answer()
 
     markup = InlineKeyboardMarkup([
         [
@@ -886,7 +949,8 @@ async def backup_menu(update, context):
 
     await show_admin_message(
         query,
-        "<b>💾 Backup & Restore</b>\n\nSelect an option:",
+        "<b>💾 Backup & Restore</b>\n\n"
+        "Select an option:",
         markup
     )
 
@@ -894,11 +958,12 @@ async def backup_menu(update, context):
 async def create_backup(update, context):
 
     query = update.callback_query
-    await query.answer()
 
     if not is_super_admin(query.from_user.id):
         await deny(query)
         return
+
+    await query.answer()
 
     backup_path = None
 
@@ -971,11 +1036,12 @@ async def create_backup(update, context):
 async def restore_backup(update, context):
 
     query = update.callback_query
-    await query.answer()
 
     if not is_super_admin(query.from_user.id):
         await deny(query)
         return
+
+    await query.answer()
 
     context.user_data["admin_state"] = "restore_backup"
 
@@ -989,6 +1055,9 @@ async def restore_backup(update, context):
 
 
 async def receive_restore_backup(update, context):
+
+    if not private_admin_only(update):
+        return
 
     if not is_super_admin(update.effective_user.id):
         return
@@ -1082,11 +1151,12 @@ async def receive_restore_backup(update, context):
 async def confirm_restore(update, context):
 
     query = update.callback_query
-    await query.answer()
 
     if not is_super_admin(query.from_user.id):
         await deny(query)
         return
+
+    await query.answer()
 
     if context.user_data.get("admin_state") != "restore_confirm":
 
@@ -1149,151 +1219,18 @@ async def confirm_restore(update, context):
 
 
 # =====================================================
-# GROUP MANAGEMENT
-# =====================================================
-
-async def group_management(update, context):
-
-    query = update.callback_query
-    await query.answer()
-
-    if not is_super_admin(query.from_user.id):
-        await deny(query)
-        return
-
-    markup = InlineKeyboardMarkup([
-        [
-            InlineKeyboardButton(
-                "➕ Add Group",
-                callback_data="add_group"
-            )
-        ],
-        [
-            InlineKeyboardButton(
-                "➖ Remove Group",
-                callback_data="remove_group"
-            )
-        ],
-        [
-            InlineKeyboardButton(
-                "📋 Group List",
-                callback_data="group_list"
-            )
-        ],
-        [
-            InlineKeyboardButton(
-                "⬅️ Admin Panel",
-                callback_data="admin_panel"
-            )
-        ]
-    ])
-
-    await show_admin_message(
-        query,
-        "<b>👥 Group Management</b>\n\nSelect an option:",
-        markup
-    )
-
-
-async def add_group(update, context):
-
-    query = update.callback_query
-    await query.answer()
-
-    if not is_super_admin(query.from_user.id):
-        await deny(query)
-        return
-
-    context.user_data["admin_state"] = "add_group"
-
-    await show_admin_message(
-        query,
-        "<b>➕ Add Group</b>\n\n"
-        "Send the Telegram Group Chat ID.\n\n"
-        "Example:\n"
-        "<code>-1001234567890</code>",
-        cancel_keyboard()
-    )
-
-
-async def remove_group(update, context):
-
-    query = update.callback_query
-    await query.answer()
-
-    if not is_super_admin(query.from_user.id):
-        await deny(query)
-        return
-
-    context.user_data["admin_state"] = "remove_group"
-
-    await show_admin_message(
-        query,
-        "Send the Chat ID of the group you want to remove.",
-        cancel_keyboard()
-    )
-
-
-async def group_list(update, context):
-
-    query = update.callback_query
-    await query.answer()
-
-    if not is_super_admin(query.from_user.id):
-        await deny(query)
-        return
-
-    groups = database.get_all_groups() or []
-
-    if not groups:
-
-        await show_admin_message(
-            query,
-            "No groups found.",
-            admin_back_keyboard()
-        )
-
-        return
-
-    lines = ["<b>👥 Group List</b>\n"]
-
-    for group in groups:
-
-        group_id = group.get("group_id")
-        group_name = group.get("group_name")
-        group_link = group.get("group_link")
-
-        lines.append(
-            f"• <b>{esc(group_name)}</b>\n"
-            f"ID: <code>{esc(group_id)}</code>"
-        )
-
-        if group_link:
-            lines.append(
-                f"Link: {esc(group_link)}"
-            )
-
-        lines.append("")
-
-    await show_admin_message(
-        query,
-        "\n".join(lines),
-        admin_back_keyboard()
-    )
-
-
-# =====================================================
 # BANNER MANAGEMENT
 # =====================================================
 
 async def banner_management(update, context):
 
     query = update.callback_query
-    await query.answer()
 
     if not is_super_admin(query.from_user.id):
         await deny(query)
         return
+
+    await query.answer()
 
     markup = InlineKeyboardMarkup([
         [
@@ -1351,11 +1288,12 @@ async def banner_management(update, context):
 async def set_banner(update, context):
 
     query = update.callback_query
-    await query.answer()
 
     if not is_super_admin(query.from_user.id):
         await deny(query)
         return
+
+    await query.answer()
 
     banner_type = query.data.replace(
         "set_", ""
@@ -1368,11 +1306,13 @@ async def set_banner(update, context):
         "exposure",
         "appeal"
     }:
+
         await show_admin_message(
             query,
             "⚠️ Invalid banner type.",
             admin_back_keyboard()
         )
+
         return
 
     context.user_data["admin_state"] = (
@@ -1390,11 +1330,12 @@ async def set_banner(update, context):
 async def remove_banner(update, context):
 
     query = update.callback_query
-    await query.answer()
 
     if not is_super_admin(query.from_user.id):
         await deny(query)
         return
+
+    await query.answer()
 
     banner_type = query.data.replace(
         "remove_", ""
@@ -1413,6 +1354,7 @@ async def remove_banner(update, context):
             "⚠️ Invalid banner type.",
             admin_back_keyboard()
         )
+
         return
 
     try:
@@ -1458,6 +1400,9 @@ async def remove_banner(update, context):
 
 
 async def receive_banner_photo(update, context):
+
+    if not private_admin_only(update):
+        return
 
     if not is_super_admin(update.effective_user.id):
         return
@@ -1524,7 +1469,7 @@ async def admin_text_router(update, context):
     if not update.message:
         return
 
-    if not is_admin(update.effective_user.id):
+    if not private_admin_only(update):
         return
 
     state = context.user_data.get("admin_state")
@@ -1600,118 +1545,6 @@ async def admin_text_router(update, context):
 
             await update.message.reply_text(
                 "Unable to add moderator. Check database logs."
-            )
-
-        return
-
-    # -----------------------------
-    # ADD GROUP
-    # -----------------------------
-
-    if state == "add_group":
-
-        if not is_super_admin(update.effective_user.id):
-            return
-
-        try:
-
-            group_id = int(text)
-
-            if group_id >= 0:
-                raise ValueError
-
-            database.add_group(
-                group_id=group_id,
-                group_name="Managed Group",
-                group_link=None
-            )
-
-            context.user_data.pop(
-                "admin_state",
-                None
-            )
-
-            await log_admin_action(
-                context,
-                update.effective_user.id,
-                "ADD_GROUP",
-                str(group_id)
-            )
-
-            await update.message.reply_text(
-                f"✅ Group added: <code>{group_id}</code>",
-                parse_mode=ParseMode.HTML,
-                reply_markup=admin_keyboard(True)
-            )
-
-        except ValueError:
-
-            await update.message.reply_text(
-                "Please enter a valid negative Telegram Chat ID."
-            )
-
-        except Exception:
-
-            logger.exception("Add group failed")
-
-            await update.message.reply_text(
-                "Unable to add group."
-            )
-
-        return
-
-    # -----------------------------
-    # REMOVE GROUP
-    # -----------------------------
-
-    if state == "remove_group":
-
-        if not is_super_admin(update.effective_user.id):
-            return
-
-        try:
-
-            group_id = int(text)
-
-            removed = database.remove_group(
-                group_id
-            )
-
-            context.user_data.pop(
-                "admin_state",
-                None
-            )
-
-            await log_admin_action(
-                context,
-                update.effective_user.id,
-                "REMOVE_GROUP",
-                str(group_id)
-            )
-
-            result = (
-                "✅ Group removed."
-                if removed
-                else "Group was not found."
-            )
-
-            await update.message.reply_text(
-                result,
-                reply_markup=admin_keyboard(True)
-            )
-
-        except ValueError:
-
-            await update.message.reply_text(
-                "Please enter a valid Chat ID."
-            )
-
-        except Exception:
-
-            logger.exception("Remove group failed")
-
-            await update.message.reply_text(
-                "Unable to remove group."
             )
 
         return
@@ -1898,7 +1731,7 @@ def register_admin_handlers(application):
     )
 
     # Admin photo and document handlers.
-    # Group 1 prevents conflict with public message router.
+    # Group 1 keeps these separate from the public message router.
 
     application.add_handler(
         MessageHandler(
@@ -1917,7 +1750,6 @@ def register_admin_handlers(application):
     )
 
     # Admin text router.
-    # Must be in group 1 because public router uses group 0.
 
     application.add_handler(
         MessageHandler(
@@ -1927,4 +1759,6 @@ def register_admin_handlers(application):
         group=1
     )
 
-    logger.info("Admin handlers registered successfully.")
+    logger.info(
+        "Admin handlers registered successfully."
+    )
