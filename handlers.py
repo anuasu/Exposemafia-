@@ -44,7 +44,6 @@ def clear_state(context):
 
 
 def back_keyboard():
-
     return InlineKeyboardMarkup([
         [
             InlineKeyboardButton(
@@ -56,7 +55,6 @@ def back_keyboard():
 
 
 def cancel_keyboard():
-
     return InlineKeyboardMarkup([
         [
             InlineKeyboardButton(
@@ -69,7 +67,6 @@ def cancel_keyboard():
 
 
 def skip_keyboard():
-
     return InlineKeyboardMarkup([
         [
             InlineKeyboardButton(
@@ -89,7 +86,6 @@ def skip_keyboard():
 
 
 def currency_keyboard():
-
     return InlineKeyboardMarkup([
         [
             InlineKeyboardButton(
@@ -133,7 +129,6 @@ def currency_keyboard():
 
 
 def report_confirmation_keyboard():
-
     return InlineKeyboardMarkup([
         [
             InlineKeyboardButton(
@@ -153,7 +148,6 @@ def report_confirmation_keyboard():
 
 
 def appeal_confirmation_keyboard():
-
     return InlineKeyboardMarkup([
         [
             InlineKeyboardButton(
@@ -172,6 +166,36 @@ def appeal_confirmation_keyboard():
     ])
 
 
+def normalize_id(value):
+    """
+    Converts moderator/admin database values to integer IDs.
+    Supports integers, dictionaries and SQLite Row objects.
+    """
+
+    if value is None:
+        return None
+
+    if isinstance(value, dict):
+        value = (
+            value.get("user_id")
+            or value.get("moderator_id")
+            or value.get("chat_id")
+        )
+
+    elif hasattr(value, "keys"):
+        keys = value.keys()
+
+        for key in ("user_id", "moderator_id", "chat_id"):
+            if key in keys:
+                value = value[key]
+                break
+
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return None
+
+
 # =====================================================
 # MESSAGE EDIT HELPERS
 # =====================================================
@@ -181,12 +205,9 @@ async def edit_or_reply(
     text,
     reply_markup=None
 ):
-
     """
     Edits the existing bot message.
-
-    Supports both normal text messages
-    and photo messages with captions.
+    Supports normal messages and photo captions.
     """
 
     try:
@@ -239,9 +260,9 @@ async def edit_saved_prompt(
     reply_markup=None,
     is_photo=False
 ):
-
     """
     Edits the saved report/appeal panel.
+    Sends a replacement only if editing fails.
     """
 
     if message_id:
@@ -274,15 +295,23 @@ async def edit_saved_prompt(
                 exc
             )
 
-    message = await context.bot.send_message(
-        chat_id=chat_id,
-        text=text,
-        reply_markup=reply_markup,
-        parse_mode=ParseMode.HTML,
-        disable_web_page_preview=True
-    )
+    try:
 
-    return message
+        return await context.bot.send_message(
+            chat_id=chat_id,
+            text=text,
+            reply_markup=reply_markup,
+            parse_mode=ParseMode.HTML,
+            disable_web_page_preview=True
+        )
+
+    except TelegramError:
+
+        logger.exception(
+            "Could not send replacement prompt."
+        )
+
+        return None
 
 
 async def edit_report_prompt(
@@ -359,11 +388,16 @@ async def edit_appeal_prompt(
 
 async def private_only(update):
 
-    if update.effective_chat.type != "private":
+    if (
+        not update.effective_chat
+        or update.effective_chat.type != "private"
+    ):
 
-        await update.effective_message.reply_text(
-            "Please DM me to use this bot."
-        )
+        if update.effective_message:
+
+            await update.effective_message.reply_text(
+                "Please DM me to use this bot."
+            )
 
         return False
 
@@ -421,6 +455,17 @@ async def show_main_menu(update, context):
         "Select an option below."
     )
 
+    # Callback par existing panel edit hoga.
+    if update.callback_query:
+
+        await edit_or_reply(
+            update.callback_query,
+            text,
+            keyboards.main_menu_keyboard()
+        )
+
+        return
+
     banner = (
         database.get_banner("welcome")
         or getattr(config, "WELCOME_BANNER", "")
@@ -446,21 +491,11 @@ async def show_main_menu(update, context):
                 "Welcome banner error."
             )
 
-    if update.callback_query:
-
-        await edit_or_reply(
-            update.callback_query,
-            text,
-            keyboards.main_menu_keyboard()
-        )
-
-    else:
-
-        await update.effective_message.reply_text(
-            text,
-            reply_markup=keyboards.main_menu_keyboard(),
-            parse_mode=ParseMode.HTML
-        )
+    await update.effective_message.reply_text(
+        text,
+        reply_markup=keyboards.main_menu_keyboard(),
+        parse_mode=ParseMode.HTML
+    )
 
 
 async def start(update, context):
@@ -607,6 +642,8 @@ async def create_report(update, context):
 
     await query.answer()
 
+    context.user_data.clear()
+
     context.user_data["report_data"] = {}
 
     context.user_data["report_prompt_message_id"] = (
@@ -653,9 +690,7 @@ async def process_report(update, context):
 
     chat_id = update.effective_chat.id
 
-    # ---------------------------------------------
     # USERNAME
-    # ---------------------------------------------
 
     if state == "username":
 
@@ -693,15 +728,18 @@ async def process_report(update, context):
 
         return
 
-    # ---------------------------------------------
     # CHAT ID
-    # ---------------------------------------------
 
     if state == "chat_id":
 
         try:
 
-            data["scammer_chat_id"] = int(text)
+            chat_id_value = int(text)
+
+            if chat_id_value == 0:
+                raise ValueError
+
+            data["scammer_chat_id"] = chat_id_value
 
         except ValueError:
 
@@ -730,9 +768,7 @@ async def process_report(update, context):
 
         return
 
-    # ---------------------------------------------
     # DISPLAY NAME
-    # ---------------------------------------------
 
     if state == "display_name":
 
@@ -764,9 +800,7 @@ async def process_report(update, context):
 
         return
 
-    # ---------------------------------------------
     # AMOUNT
-    # ---------------------------------------------
 
     if state == "amount":
 
@@ -808,9 +842,7 @@ async def process_report(update, context):
 
         return
 
-    # ---------------------------------------------
     # DESCRIPTION
-    # ---------------------------------------------
 
     if state == "description":
 
@@ -843,9 +875,7 @@ async def process_report(update, context):
 
         return
 
-    # ---------------------------------------------
     # PROOF LINK
-    # ---------------------------------------------
 
     if state == "proof_link":
 
@@ -994,10 +1024,10 @@ async def show_report_confirmation(update, context):
         {}
     )
 
-    username = data.get("scammer_username")
-
-    if not username:
-        username = "Not provided"
+    username = (
+        data.get("scammer_username")
+        or "Not provided"
+    )
 
     text = (
         "<b>📋 REVIEW YOUR REPORT</b>\n\n"
@@ -1089,25 +1119,48 @@ async def submit_report(update, context):
 
         notification_sent = False
 
-        try:
+        destinations = []
 
-            await context.bot.send_message(
-                chat_id=config.ADMIN_LOG_CHANNEL_ID,
-                text=log_text,
-                reply_markup=keyboards.admin_report_notification_keyboard(
-                    report
-                ),
-                parse_mode=ParseMode.HTML,
-                disable_web_page_preview=True
+        log_channel = getattr(
+            config,
+            "ADMIN_LOG_CHANNEL_ID",
+            None
+        )
+
+        if log_channel:
+            destinations.append(log_channel)
+
+        if not destinations:
+
+            destinations.extend(
+                getattr(config, "SUPER_ADMIN_IDS", [])
             )
 
-            notification_sent = True
+        for destination in dict.fromkeys(destinations):
 
-        except TelegramError:
+            try:
 
-            logger.exception(
-                "Report log channel notification failed."
-            )
+                await context.bot.send_message(
+                    chat_id=destination,
+                    text=log_text,
+                    reply_markup=keyboards.admin_report_notification_keyboard(
+                        report
+                    ),
+                    parse_mode=ParseMode.HTML,
+                    disable_web_page_preview=True
+                )
+
+                notification_sent = True
+
+            except TelegramError:
+
+                logger.exception(
+                    "Report notification failed for %s",
+                    destination
+                )
+
+        # If log channel delivery failed, notify Super Admins.
+        if not notification_sent:
 
             for admin_id in getattr(
                 config,
@@ -1277,6 +1330,8 @@ async def start_appeal(update, context):
 
     await query.answer()
 
+    context.user_data.clear()
+
     context.user_data["appeal_data"] = {
         "report_id": report_id
     }
@@ -1420,7 +1475,7 @@ async def notify_appeal_reviewers(
 
     destinations = []
 
-    # Admin log channel.
+    # Admin Log Channel
 
     log_channel = getattr(
         config,
@@ -1429,37 +1484,26 @@ async def notify_appeal_reviewers(
     )
 
     if log_channel:
+        destinations.append(log_channel)
 
-        destinations.append(
-            log_channel
-        )
+    # Super Admins
 
-    # Super Admins.
+    destinations.extend(
+        getattr(config, "SUPER_ADMIN_IDS", [])
+    )
 
-    for admin_id in getattr(
-        config,
-        "SUPER_ADMIN_IDS",
-        []
-    ):
-
-        destinations.append(
-            admin_id
-        )
-
-    # Moderators.
+    # Moderators
 
     try:
 
-        moderators = database.get_all_moderators()
+        moderators = database.get_all_moderators() or []
 
         for moderator in moderators:
 
-            moderator_id = moderator.get("user_id")
+            moderator_id = normalize_id(moderator)
 
             if moderator_id:
-                destinations.append(
-                    moderator_id
-                )
+                destinations.append(moderator_id)
 
     except Exception:
 
@@ -1467,7 +1511,7 @@ async def notify_appeal_reviewers(
             "Could not fetch moderators for appeal notification."
         )
 
-    # Remove duplicate destinations.
+    # Remove duplicates
 
     destinations = list(
         dict.fromkeys(destinations)
@@ -1548,8 +1592,6 @@ async def submit_appeal(update, context):
         )
 
         return
-
-    # Re-check report ownership and status.
 
     report = database.get_report(
         data["report_id"]
@@ -1741,9 +1783,11 @@ async def process_search(update, context):
         scammer["id"]
     )
 
+    username = scammer.get("username") or "Not provided"
+
     result_text = (
         "<b>📋 REPORT SEARCH RESULT</b>\n\n"
-        f"<b>Username:</b> @{escape(scammer.get('username'))}\n"
+        f"<b>Username:</b> {escape(username)}\n"
         f"<b>Display Name:</b> {escape(scammer.get('display_name'))}\n"
         f"<b>Approved Reports:</b> "
         f"{escape(scammer.get('total_approved_reports', 0))}\n"
@@ -1813,7 +1857,10 @@ async def add_to_group(update, context):
 
 async def process_text_message(update, context):
 
-    if update.effective_chat.type != "private":
+    if (
+        not update.effective_chat
+        or update.effective_chat.type != "private"
+    ):
         return
 
     state = get_state(context)
