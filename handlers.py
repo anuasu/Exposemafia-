@@ -125,13 +125,15 @@ def report_confirmation_keyboard():
         [
             InlineKeyboardButton(
                 "✅ Submit Report",
-                callback_data="submit_report"
+                callback_data="submit_report",
+                style="success"
             )
         ],
         [
             InlineKeyboardButton(
                 "❌ Cancel",
-                callback_data="cancel"
+                callback_data="cancel",
+                style="danger"
             )
         ]
     ])
@@ -142,13 +144,15 @@ def appeal_confirmation_keyboard():
         [
             InlineKeyboardButton(
                 "✅ Submit Appeal",
-                callback_data="submit_appeal"
+                callback_data="submit_appeal",
+                style="success"
             )
         ],
         [
             InlineKeyboardButton(
                 "❌ Cancel",
-                callback_data="cancel"
+                callback_data="cancel",
+                style="danger"
             )
         ]
     ])
@@ -283,9 +287,8 @@ async def show_main_menu(update, context):
     """Show or update the welcome panel in the existing message whenever possible."""
     user = update.effective_user
     text = (
-    f"Welcome {escape(user.first_name or 'User')}!\n\n"
-    "<b>Expose Mafia</b>\n"
-    "Select an option below."
+        "<b>EXPOSE MAFIA</b>\n"
+        "Select an option below."
     )
     banner = database.get_banner("welcome") or getattr(config, "WELCOME_BANNER", "")
     keyboard = keyboards.main_menu_keyboard()
@@ -1175,6 +1178,33 @@ async def add_to_group(update, context):
 # =====================================================
 
 async def process_text_message(update, context):
+
+    message = update.effective_message
+    chat = update.effective_chat
+    incoming_text = (message.text or "").strip() if message else ""
+
+    # In groups, guide users to submit scam complaints privately.
+    # This keyword reply does not interfere with private report/appeal flows.
+    if chat and chat.type in ("group", "supergroup"):
+        if re.search(r"\b(?:scam|scammer)\b", incoming_text, flags=re.IGNORECASE):
+            keyboard = InlineKeyboardMarkup([
+                [
+                    InlineKeyboardButton(
+                        "📝 SUBMIT COMPLAINT IN PRIVATE",
+                        url="https://t.me/Exposemafiabot",
+                        style="success",
+                    )
+                ]
+            ])
+            await message.reply_text(
+                "🚨 <b>Want to report a scam?</b>\n\n"
+                "Please submit your complaint directly to <b>Expose Mafia</b> in private chat.\n"
+                "Tap the button below to open the bot and create your report.",
+                reply_markup=keyboard,
+                parse_mode=ParseMode.HTML,
+                disable_web_page_preview=True,
+            )
+        return
 
     state = get_state(context)
 
