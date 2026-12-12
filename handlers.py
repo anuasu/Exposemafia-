@@ -1190,7 +1190,7 @@ async def process_text_message(update, context):
             keyboard = InlineKeyboardMarkup([
                 [
                     InlineKeyboardButton(
-                        "📝 SUBMIT COMPLAINT IN PRIVATE",
+                        "📝 REPORT SCAMMER",
                         url="https://t.me/Exposemafiabot",
                         style="success",
                     )
@@ -1198,8 +1198,7 @@ async def process_text_message(update, context):
             ])
             await message.reply_text(
                 "🚨 <b>Want to report a scam?</b>\n\n"
-                "Please submit your complaint directly to <b>Expose Mafia</b> in private chat.\n"
-                "Tap the button below to open the bot and create your report.",
+                "Please submit your complaint directly to <b>Expose Mafia</b> in private chat.\n",
                 reply_markup=keyboard,
                 parse_mode=ParseMode.HTML,
                 disable_web_page_preview=True,
