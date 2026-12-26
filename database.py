@@ -1341,41 +1341,21 @@ def get_moderators():
 # ==========================================
 
 def _parse_legacy_activity(admin_username, action, target_id, details):
-    """
-    Supports the old call:
-        add_admin_activity(admin_id, action, details)
+    """Keep compatibility with older and structured activity-log calls."""
 
-    Also supports the structured call:
-        add_admin_activity(
-            admin_id,
-            admin_username,
-            action,
-            target_id,
-            details
-        )
-    """
-
+    # Legacy: add_admin_activity(admin_id, action, details)
     if action is None and admin_username:
         action = admin_username
         admin_username = ""
-
-    elif (
-        action is not None
-        and target_id is None
-        and details is None
-        and admin_username
-    ):
+    elif action is not None and target_id is None and details is None and admin_username:
         details = action
         action = admin_username
         admin_username = ""
 
     if target_id is None and details:
         for line in str(details).splitlines():
-            if line.lower().startswith("report id:"):
-                target_id = line.split(":", 1)[1].strip()
-                break
-
-            if line.lower().startswith("appeal id:"):
+            lowered = line.lower()
+            if lowered.startswith("report id:") or lowered.startswith("appeal id:"):
                 target_id = line.split(":", 1)[1].strip()
                 break
 
@@ -1385,101 +1365,70 @@ def _parse_legacy_activity(admin_username, action, target_id, details):
                 admin_username = line.split(":", 1)[1].strip()
                 break
 
-    return (
-        admin_username or "",
-        action or "UNKNOWN",
-        str(target_id) if target_id is not None else None,
-        details
+    return (admin_username or "", action or "UNKNOWN",
+            str(target_id) if target_id is not None else None, details)
+
+
+def add_admin_activity(admin_id, admin_username="", action=None, target_id=None, details=None):
+    admin_username, action, target_id, details = _parse_legacy_activity(
+        admin_username, action, target_id, details
     )
-
-
-def add_admin_activity(
-    admin_id,
-    admin_username="",
-    action=None,
-    target_id=None,
-    details=None
-):
-
-    (
-        admin_username,
-        action,
-        target_id,
-        details
-    ) = _parse_legacy_activity(
-        admin_username,
-        action,
-        target_id,
-        details
-    )
-
     conn = get_connection()
-
     try:
         conn.execute(
-            """
-            INSERT INTO admin_activity (
-                admin_id,
-                admin_username,
-                action,
-                target_id,
-                details,
-                created_at
-            )
-            VALUES (?, ?, ?, ?, ?, ?)
-            """,
-            (
-                admin_id,
-                admin_username,
-                action,
-                target_id,
-                details,
-                current_time()
-            )
+            """INSERT INTO admin_activity
+               (admin_id, admin_username, action, target_id, details, created_at)
+               VALUES (?, ?, ?, ?, ?, ?)""",
+            (admin_id, admin_username, action, target_id, details, current_time())
         )
-
         conn.commit()
-
         return True
-
     finally:
         conn.close()
 
 
-def log_admin_activity(
-    admin_id,
-    admin_username="",
-    action=None,
-    target_id=None,
-    details=None
-):
-
+def log_admin_activity(admin_id, admin_username="", action=None, target_id=None, details=None):
     return add_admin_activity(
-        admin_id=admin_id,
-        admin_username=admin_username,
-        action=action,
-        target_id=target_id,
-        details=details
+        admin_id=admin_id, admin_username=admin_username, action=action,
+        target_id=target_id, details=details
     )
 
 
 def get_admin_activity(limit=50):
-
+    """Backward-compatible latest-activity getter."""
     conn = get_connection()
-
     try:
         rows = conn.execute(
-            """
-            SELECT *
-            FROM admin_activity
-            ORDER BY id DESC
-            LIMIT ?
-            """,
+            "SELECT * FROM admin_activity ORDER BY id DESC LIMIT ?",
             (max(1, min(int(limit), 500)),)
         ).fetchall()
-
         return [dict(row) for row in rows]
+    finally:
+        conn.close()
 
+
+def get_admin_activity_count():
+    conn = get_connection()
+    try:
+        row = conn.execute("SELECT COUNT(*) AS total FROM admin_activity").fetchone()
+        return int(row["total"] or 0)
+    finally:
+        conn.close()
+
+
+def get_admin_activity_page(page=1, per_page=30):
+    """Return one page, newest first. Page numbers start at 1."""
+    per_page = max(1, min(int(per_page), 100))
+    page = max(1, int(page))
+    offset = (page - 1) * per_page
+    conn = get_connection()
+    try:
+        rows = conn.execute(
+            """SELECT id, admin_id, admin_username, action, target_id, details, created_at
+               FROM admin_activity ORDER BY id DESC LIMIT ? OFFSET ?""",
+            (per_page, offset)
+        ).fetchall()
+        return [dict(row) for row in rows]
     finally:
         conn.close()
 
