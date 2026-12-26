@@ -1,36 +1,55 @@
 # =====================================================
-# EXPOSE MAFIA - APPEAL HANDLERS
+# EXPOSE MAFIA - ADMIN HANDLERS
 # =====================================================
 
+import os
+import html
 import logging
-import re
+import asyncio
+import tempfile
+
+from datetime import datetime
+from zoneinfo import ZoneInfo
 
 from telegram import (
+    Update,
     InlineKeyboardButton,
     InlineKeyboardMarkup,
-    Update
 )
 
-from telegram.constants import ChatType
+from telegram.constants import ParseMode
+from telegram.error import TelegramError
+
 from telegram.ext import (
     ContextTypes,
-    CallbackQueryHandler
+    CommandHandler,
+    CallbackQueryHandler,
+    MessageHandler,
+    filters,
 )
 
 import config
 import database
-import channel_handlers
 
 
 logger = logging.getLogger(__name__)
+
+TIMEZONE = ZoneInfo(
+    getattr(config, "TIMEZONE", "Asia/Kolkata")
+)
 
 
 # =====================================================
 # HELPERS
 # =====================================================
 
-def is_super_admin(user_id):
+def esc(value):
+    return html.escape(
+        str(value if value is not None else "N/A")
+    )
 
+
+def is_super_admin(user_id):
     try:
         user_id = int(user_id)
 
@@ -43,299 +62,652 @@ def is_super_admin(user_id):
         return False
 
 
+def is_moderator(user_id):
+    try:
+        return database.is_moderator(int(user_id))
+
+    except Exception:
+        logger.exception("Moderator check failed")
+        return False
+
+
 def is_admin(user_id):
-
-    try:
-        return (
-            is_super_admin(user_id)
-            or database.is_moderator(int(user_id))
-        )
-
-    except Exception:
-        logger.exception("Admin permission check failed.")
-        return False
-
-
-async def admin_only(update: Update):
-
-    user = update.effective_user
-    chat = update.effective_chat
-    query = update.callback_query
-
-    if (
-        not user
-        or not chat
-        or chat.type != ChatType.PRIVATE
-        or not is_admin(user.id)
-    ):
-
-        if query:
-            await query.answer(
-                "You are not authorized to use this option.",
-                show_alert=True
-            )
-
-        return False
-
-    return True
-
-
-def extract_appeal_id(callback_data, prefix):
-
-    if not callback_data:
-        return None
-
-    if not callback_data.startswith(prefix):
-        return None
-
-    appeal_id = callback_data[len(prefix):].strip()
-
-    if not re.fullmatch(r"[A-Za-z0-9-]+", appeal_id):
-        return None
-
-    return appeal_id
-
-
-def get_appeal_id(appeal):
-
-    if not appeal:
-        return None
-
-    return appeal.get("appeal_id") or appeal.get("id")
-
-
-def appeal_status(appeal):
-
-    if not appeal:
-        return "unknown"
-
     return (
-        appeal.get("status") or "pending"
-    ).strip().lower()
+        is_super_admin(user_id)
+        or is_moderator(user_id)
+    )
 
 
-def already_reviewed_message(status):
+def private_admin_only(update):
 
-    if status == "approved":
-        return "This appeal has already been approved."
-
-    if status == "rejected":
-        return "This appeal has already been rejected."
-
-    return "This appeal is no longer pending."
-
-
-async def edit_review_message(
-    query,
-    text,
-    reply_markup=None
-):
-
-    try:
-
-        await query.edit_message_text(
-            text=text,
-            reply_markup=reply_markup
-        )
-
-    except Exception:
-
-        logger.exception(
-            "Could not edit appeal review message."
-        )
+    return bool(
+        update.effective_chat
+        and update.effective_chat.type == "private"
+        and update.effective_user
+        and is_admin(update.effective_user.id)
+    )
 
 
-async def log_appeal_activity(
-    user,
-    action,
-    appeal_id,
-    details=""
-):
+def private_super_admin_only(update):
 
-    try:
-
-        database.add_admin_activity(
-            user.id,
-            action,
-            details or f"Appeal {appeal_id}"
-        )
-
-        logger.info(
-            "Appeal activity logged: admin=%s action=%s appeal=%s",
-            user.id,
-            action,
-            appeal_id
-        )
-
-        return True
-
-    except Exception:
-
-        logger.exception(
-            "Appeal activity logging failed: %s",
-            appeal_id
-        )
-
-        return False
+    return bool(
+        update.effective_chat
+        and update.effective_chat.type == "private"
+        and update.effective_user
+        and is_super_admin(update.effective_user.id)
+    )
 
 
-# =====================================================
-# KEYBOARDS
-# =====================================================
+def get_admin_name(user):
 
-def appeal_list_keyboard(appeals):
+    if user.username:
+        return f"@{user.username}"
 
-    keyboard = []
+    name = " ".join(
+        part for part in [
+            user.first_name,
+            user.last_name
+        ] if part
+    )
 
-    for appeal in appeals:
+    return name or str(user.id)
 
-        appeal_id = get_appeal_id(appeal)
 
-        if appeal_id:
+def admin_keyboard(super_admin=False):
 
-            keyboard.append([
+    rows = [
+        [
+            InlineKeyboardButton(
+                "📊 Dashboard",
+                callback_data="dashboard"
+            )
+        ],
+        [
+            InlineKeyboardButton(
+                "📋 Report Management",
+                callback_data="report_management"
+            )
+        ],
+        [
+            InlineKeyboardButton(
+                "⚖️ Appeal Management",
+                callback_data="appeal_management"
+            )
+        ],
+        [
+            InlineKeyboardButton(
+                "📜 Admin Activity Log",
+                callback_data="open_admin_activity_log"
+            )
+        ],
+    ]
+
+    if super_admin:
+
+        rows.extend([
+            [
                 InlineKeyboardButton(
-                    f"📋 Appeal {appeal_id}",
-                    callback_data=f"view_appeal_{appeal_id}"
+                    "📢 Broadcast",
+                    callback_data="broadcast_menu"
                 )
-            ])
+            ],
+            [
+                InlineKeyboardButton(
+                    "👮 Moderator Management",
+                    callback_data="admin_management"
+                )
+            ],
+            [
+                InlineKeyboardButton(
+                    "🖼 Banner Management",
+                    callback_data="banner_management"
+                )
+            ],
+            [
+                InlineKeyboardButton(
+                    "💾 Backup & Restore",
+                    callback_data="backup_menu"
+                )
+            ],
+        ])
 
-    keyboard.append([
+    rows.append([
         InlineKeyboardButton(
-            "🔙 Admin Panel",
-            callback_data="admin_panel"
+            "❌ Close",
+            callback_data="close_admin"
         )
     ])
 
-    return InlineKeyboardMarkup(keyboard)
+    return InlineKeyboardMarkup(rows)
 
 
-def appeal_detail_keyboard(appeal_id):
+def admin_back_keyboard():
 
     return InlineKeyboardMarkup([
         [
             InlineKeyboardButton(
-                "✅ Approve Appeal",
-                callback_data=f"approve_appeal_{appeal_id}"
-            ),
-            InlineKeyboardButton(
-                "❌ Reject Appeal",
-                callback_data=f"reject_appeal_{appeal_id}"
-            )
-        ],
-        [
-            InlineKeyboardButton(
-                "📄 View Report",
-                callback_data=f"view_appeal_report_{appeal_id}"
-            )
-        ],
-        [
-            InlineKeyboardButton(
-                "🔙 Pending Appeals",
-                callback_data="pending_appeals"
+                "⬅️ Admin Panel",
+                callback_data="admin_panel"
             )
         ]
     ])
 
 
-async def show_appeal_admin_message(query, text, markup=None):
-    """Display appeal-admin screens for text or photo-based panels."""
+def cancel_keyboard():
+
+    return InlineKeyboardMarkup([
+        [
+            InlineKeyboardButton(
+                "❌ Cancel",
+                callback_data="cancel_admin_action"
+            )
+        ]
+    ])
+
+
+async def show_admin_message(
+    query,
+    text,
+    markup=None
+):
+
     try:
+
         await query.edit_message_text(
             text=text,
             reply_markup=markup,
-            parse_mode="HTML",
+            parse_mode=ParseMode.HTML,
             disable_web_page_preview=True
         )
-        return
-    except Exception:
-        logger.debug("Appeal panel text edit unavailable; trying caption.", exc_info=True)
 
-    try:
-        await query.edit_message_caption(
-            caption=text,
-            reply_markup=markup,
-            parse_mode="HTML"
-        )
-        return
-    except Exception:
-        logger.debug("Appeal panel caption edit unavailable; sending a new message.", exc_info=True)
+    except TelegramError:
 
-    try:
-        await query.message.reply_text(
-            text=text,
-            reply_markup=markup,
-            parse_mode="HTML",
-            disable_web_page_preview=True
-        )
-    except Exception:
-        logger.exception("Unable to display appeal admin panel.")
+        try:
+            await query.edit_message_caption(
+                caption=text,
+                reply_markup=markup,
+                parse_mode=ParseMode.HTML
+            )
+            return
+
+        except TelegramError:
+            pass
+
+        try:
+
+            await query.message.reply_text(
+                text=text,
+                reply_markup=markup,
+                parse_mode=ParseMode.HTML,
+                disable_web_page_preview=True
+            )
+
+        except TelegramError:
+            logger.exception(
+                "Unable to display admin message"
+            )
 
 
-# =====================================================
-# APPEAL MANAGEMENT PANEL
-# =====================================================
+async def deny(query):
 
-async def appeal_management(
-    update: Update,
-    context: ContextTypes.DEFAULT_TYPE
+    await query.answer(
+        "You don't have permission to use this option.",
+        show_alert=True
+    )
+
+
+async def log_admin_action(
+    context,
+    admin_id,
+    action,
+    details="",
+    target_id=None
 ):
+
+    try:
+
+        user = None
+
+        try:
+            user = await context.bot.get_chat(admin_id)
+        except TelegramError:
+            pass
+
+        username = (
+            f"@{user.username}"
+            if user and user.username
+            else (
+                " ".join(
+                    part for part in [
+                        user.first_name,
+                        user.last_name
+                    ] if part
+                )
+                if user
+                else str(admin_id)
+            )
+        )
+
+        database.log_admin_activity(
+            admin_id=int(admin_id),
+            admin_username=username,
+            action=action,
+            target_id=target_id,
+            details=details
+        )
+
+    except Exception:
+        logger.exception(
+            "Admin activity logging failed"
+        )
+
+
+# =====================================================
+# BROADCAST USER ID HELPER - FIXED
+# =====================================================
+
+def get_user_id_from_row(user):
+
+    # database.get_all_users() returns integer IDs.
+    if isinstance(user, int):
+        return user
+
+    # Dictionary support.
+    if isinstance(user, dict):
+        return user.get("user_id")
+
+    # SQLite Row / dictionary-like support.
+    try:
+        return user["user_id"]
+
+    except (TypeError, KeyError, IndexError):
+
+        try:
+            return user[0]
+
+        except (TypeError, IndexError):
+            return None
+
+
+def get_activity_value(activity, key, index=None):
+
+    if isinstance(activity, dict):
+        return activity.get(key)
+
+    try:
+        return activity[key]
+
+    except (TypeError, KeyError, IndexError):
+
+        if index is not None:
+
+            try:
+                return activity[index]
+
+            except (TypeError, IndexError):
+                pass
+
+    return None
+
+
+# =====================================================
+# ADMIN PANEL
+# =====================================================
+
+async def admin_panel(update, context):
+
+    if update.callback_query:
+
+        query = update.callback_query
+        user_id = query.from_user.id
+
+    else:
+
+        user_id = update.effective_user.id
+
+    if not update.effective_chat or (
+        update.effective_chat.type != "private"
+    ):
+
+        if update.effective_message:
+
+            await update.effective_message.reply_text(
+                "Please use the admin panel in private chat."
+            )
+
+        if update.callback_query:
+            await query.answer()
+
+        return
+
+    if not is_admin(user_id):
+
+        if update.callback_query:
+            await deny(query)
+
+        elif update.effective_message:
+
+            await update.effective_message.reply_text(
+                "You are not authorized to access the admin panel."
+            )
+
+        return
+
+    if update.callback_query:
+        await query.answer()
+
+    role = (
+        "Super Admin"
+        if is_super_admin(user_id)
+        else "Moderator"
+    )
+
+    text = (
+        "<b>🛡 Expose Mafia Admin Panel</b>\n\n"
+        f"Admin ID: <code>{user_id}</code>\n"
+        f"Role: <b>{role}</b>\n\n"
+        "Select an option:"
+    )
+
+    markup = admin_keyboard(
+        is_super_admin(user_id)
+    )
+
+    if update.callback_query:
+
+        await show_admin_message(
+            update.callback_query,
+            text,
+            markup
+        )
+
+    else:
+
+        await update.effective_message.reply_text(
+            text,
+            reply_markup=markup,
+            parse_mode=ParseMode.HTML
+        )
+
+
+async def close_admin(update, context):
 
     query = update.callback_query
 
-    if not await admin_only(update):
+    if not private_admin_only(update):
+        await deny(query)
         return
 
     await query.answer()
 
-    await show_appeal_admin_message(
+    try:
+        await query.message.delete()
+
+    except TelegramError:
+
+        await show_admin_message(
+            query,
+            "Admin panel closed."
+        )
+
+
+async def cancel_admin_action(update, context):
+
+    query = update.callback_query
+
+    if not private_admin_only(update):
+        await deny(query)
+        return
+
+    await query.answer()
+
+    for key in [
+        "admin_state",
+        "pending_remove_moderator",
+        "broadcast_text",
+        "restore_path",
+    ]:
+
+        context.user_data.pop(key, None)
+
+    await show_admin_message(
         query,
-        "⚖️ <b>APPEAL MANAGEMENT</b>\n\n"
-        "Manage and review user appeals below:",
-        InlineKeyboardMarkup([
-            [
-                InlineKeyboardButton(
-                    "⏳ PENDING APPEALS",
-                    callback_data="pending_appeals"
-                )
-            ],
-            [
-                InlineKeyboardButton(
-                    "⬅️ ADMIN PANEL",
-                    callback_data="admin_panel"
-                )
-            ]
-        ])
+        "Action cancelled.",
+        admin_keyboard(
+            is_super_admin(query.from_user.id)
+        )
     )
 
 
 # =====================================================
-# PENDING APPEALS
+# DASHBOARD
 # =====================================================
 
-async def pending_appeals(
-    update: Update,
-    context: ContextTypes.DEFAULT_TYPE
-):
+async def dashboard(update, context):
 
     query = update.callback_query
 
-    if not await admin_only(update):
+    if not private_admin_only(update):
+        await deny(query)
         return
 
     await query.answer()
 
-    appeals = database.get_pending_appeals()
+    stats = database.get_dashboard_stats() or {}
 
-    if not appeals:
+    moderators = database.get_all_moderators() or []
 
-        await query.edit_message_text(
-            "✅ No pending appeals found.",
-            reply_markup=InlineKeyboardMarkup([
+    text = (
+        "<b>📊 Admin Dashboard</b>\n\n"
+        f"👥 Total Users: <b>{stats.get('total_users', 0)}</b>\n"
+        f"📄 Total Reports: <b>{stats.get('total_reports', 0)}</b>\n"
+        f"⏳ Pending Reports: <b>{stats.get('pending_reports', 0)}</b>\n"
+        f"✅ Approved Reports: <b>{stats.get('approved_reports', 0)}</b>\n"
+        f"❌ Rejected Reports: <b>{stats.get('rejected_reports', 0)}</b>\n"
+        f"🛡 Appeal Cleared: <b>{stats.get('appeal_cleared_reports', 0)}</b>\n"
+        f"📩 Pending Appeals: <b>{stats.get('pending_appeals', 0)}</b>\n"
+        f"👮 Moderators: <b>{len(moderators)}</b>"
+    )
+
+    await show_admin_message(
+        query,
+        text,
+        admin_back_keyboard()
+    )
+
+
+# =====================================================
+# ADMIN ACTIVITY LOG
+# =====================================================
+
+async def admin_activity_log(update, context):
+
+    query = update.callback_query
+
+    if not private_admin_only(update):
+        await deny(query)
+        return
+
+    await query.answer()
+
+    try:
+
+        activities = database.get_admin_activity(
+            limit=30
+        ) or []
+
+        if not activities:
+
+            await show_admin_message(
+                query,
+                "<b>📜 Admin Activity Log</b>\n\n"
+                "No admin activity has been recorded yet.",
+                admin_back_keyboard()
+            )
+
+            return
+
+        lines = [
+            "<b>📜 Admin Activity Log</b>",
+            "<i>Latest 30 activities</i>\n"
+        ]
+
+        for activity in activities:
+
+            admin_id = get_activity_value(
+                activity, "admin_id", 0
+            )
+
+            admin_username = get_activity_value(
+                activity, "admin_username", 1
+            )
+
+            action = get_activity_value(
+                activity, "action", 2
+            )
+
+            target_id = get_activity_value(
+                activity, "target_id", 3
+            )
+
+            details = get_activity_value(
+                activity, "details", 4
+            )
+
+            created_at = get_activity_value(
+                activity, "created_at", 5
+            )
+
+            lines.extend([
+                "━━━━━━━━━━━━━━",
+                f"👤 Reviewer: <b>{esc(admin_username or 'Unknown')}</b>",
+                f"🆔 Admin ID: <code>{esc(admin_id)}</code>",
+                f"⚙️ Action: <b>{esc(action)}</b>",
+                f"🎯 Target ID: <code>{esc(target_id or 'N/A')}</code>",
+                f"📝 Details: {esc(details or 'N/A')}",
+                f"🕒 Time: <code>{esc(created_at or 'N/A')}</code>"
+            ])
+
+        text = "\n".join(lines)
+
+        if len(text) > 4000:
+            text = text[:3900] + "\n\n<i>Log shortened.</i>"
+
+        await show_admin_message(
+            query,
+            text,
+            admin_back_keyboard()
+        )
+
+    except Exception:
+
+        logger.exception(
+            "Unable to load admin activity log"
+        )
+
+        await show_admin_message(
+            query,
+            "Unable to load admin activity log. Check server logs.",
+            admin_back_keyboard()
+        )
+
+
+# =====================================================
+# MODERATOR MANAGEMENT
+# =====================================================
+
+async def moderator_management(update, context):
+
+    query = update.callback_query
+
+    if not private_super_admin_only(update):
+        await deny(query)
+        return
+
+    await query.answer()
+
+    markup = InlineKeyboardMarkup([
+        [
+            InlineKeyboardButton(
+                "➕ Add Moderator",
+                callback_data="add_moderator"
+            )
+        ],
+        [
+            InlineKeyboardButton(
+                "➖ Remove Moderator",
+                callback_data="remove_moderator"
+            )
+        ],
+        [
+            InlineKeyboardButton(
+                "📋 Moderator List",
+                callback_data="moderator_list"
+            )
+        ],
+        [
+            InlineKeyboardButton(
+                "👑 Super Admin List",
+                callback_data="super_admin_list"
+            )
+        ],
+        [
+            InlineKeyboardButton(
+                "⬅️ Admin Panel",
+                callback_data="admin_panel"
+            )
+        ]
+    ])
+
+    await show_admin_message(
+        query,
+        "<b>👮 Moderator Management</b>\n\n"
+        "Select an option:",
+        markup
+    )
+
+
+async def add_moderator(update, context):
+
+    query = update.callback_query
+
+    if not private_super_admin_only(update):
+        await deny(query)
+        return
+
+    await query.answer()
+
+    context.user_data["admin_state"] = "add_moderator"
+
+    await show_admin_message(
+        query,
+        "Send the Telegram numeric User ID of the new moderator.",
+        cancel_keyboard()
+    )
+
+
+async def moderator_list(update, context):
+
+    query = update.callback_query
+
+    if not private_super_admin_only(update):
+        await deny(query)
+        return
+
+    await query.answer()
+
+    moderators = database.get_all_moderators() or []
+
+    if not moderators:
+
+        await show_admin_message(
+            query,
+            "No moderators found.",
+            InlineKeyboardMarkup([
                 [
                     InlineKeyboardButton(
-                        "🔙 Admin Panel",
-                        callback_data="admin_panel"
+                        "⬅️ Back",
+                        callback_data="admin_management"
                     )
                 ]
             ])
@@ -343,235 +715,139 @@ async def pending_appeals(
 
         return
 
-    text = (
-        "📋 <b>PENDING APPEALS</b>\n\n"
-        "Select an appeal to review:"
-    )
+    lines = ["<b>👮 Moderator List</b>\n"]
 
-    await query.edit_message_text(
-        text,
-        parse_mode="HTML",
-        reply_markup=appeal_list_keyboard(appeals)
-    )
+    for moderator in moderators:
 
+        user_id = moderator.get("user_id")
+        username = moderator.get("username")
 
-# =====================================================
-# VIEW APPEAL
-# =====================================================
+        if username:
 
-async def view_appeal(
-    update: Update,
-    context: ContextTypes.DEFAULT_TYPE
-):
+            lines.append(
+                f"• <code>{esc(user_id)}</code> — "
+                f"@{esc(username)}"
+            )
 
-    query = update.callback_query
+        else:
 
-    if not await admin_only(update):
-        return
+            lines.append(
+                f"• <code>{esc(user_id)}</code>"
+            )
 
-    appeal_id = extract_appeal_id(
-        query.data,
-        "view_appeal_"
-    )
-
-    if not appeal_id:
-
-        await query.answer(
-            "Invalid appeal ID.",
-            show_alert=True
-        )
-
-        return
-
-    await query.answer()
-
-    appeal = database.get_appeal(appeal_id)
-
-    if not appeal:
-
-        await edit_review_message(
-            query,
-            "❌ Appeal not found."
-        )
-
-        return
-
-    report_id = appeal.get("report_id")
-
-    report = (
-        database.get_report(report_id)
-        if report_id else None
-    )
-
-    reason = (
-        appeal.get("description")
-        or appeal.get("reason")
-        or "Not provided"
-    )
-
-    exposure_link = (
-        appeal.get("exposure_link")
-        or "Not provided"
-    )
-
-    status = appeal.get("status") or "Pending"
-
-    text = (
-        f"📋 <b>APPEAL {appeal_id}</b>\n\n"
-        f"🆔 Report ID: <code>{report_id or 'N/A'}</code>\n"
-        f"👤 User ID: <code>{appeal.get('user_id')}</code>\n"
-        f"📌 Status: {status}\n\n"
-        f"📝 <b>Appeal Reason:</b>\n{reason}\n\n"
-        f"🔗 <b>Exposure Post:</b>\n{exposure_link}"
-    )
-
-    if report:
-
-        text += (
-            "\n\n📄 <b>RELATED REPORT</b>\n"
-            f"Username: @{report.get('scammer_username') or 'Unknown'}\n"
-            f"Report ID: <code>{report_id}</code>"
-        )
-
-    await query.edit_message_text(
-        text,
-        parse_mode="HTML",
-        disable_web_page_preview=True,
-        reply_markup=appeal_detail_keyboard(appeal_id)
-    )
-
-
-# =====================================================
-# VIEW RELATED REPORT
-# =====================================================
-
-async def view_appeal_report(
-    update: Update,
-    context: ContextTypes.DEFAULT_TYPE
-):
-
-    query = update.callback_query
-
-    if not await admin_only(update):
-        return
-
-    appeal_id = extract_appeal_id(
-        query.data,
-        "view_appeal_report_"
-    )
-
-    if not appeal_id:
-
-        await query.answer(
-            "Invalid appeal ID.",
-            show_alert=True
-        )
-
-        return
-
-    await query.answer()
-
-    appeal = database.get_appeal(appeal_id)
-
-    if not appeal:
-
-        await edit_review_message(
-            query,
-            "❌ Appeal not found."
-        )
-
-        return
-
-    report_id = appeal.get("report_id")
-
-    report = (
-        database.get_report(report_id)
-        if report_id else None
-    )
-
-    if not report:
-
-        await edit_review_message(
-            query,
-            "❌ Related report not found."
-        )
-
-        return
-
-    text = (
-        "📄 <b>RELATED REPORT</b>\n\n"
-        f"🆔 Report ID: <code>{report_id}</code>\n"
-        f"👤 Username: @{report.get('scammer_username') or 'Unknown'}\n"
-        f"Name: {report.get('scammer_name') or 'Unknown'}\n"
-        f"💰 Amount: {report.get('amount', 'N/A')} "
-        f"{report.get('currency', '')}\n"
-        f"📌 Status: {report.get('status', 'Unknown')}\n\n"
-        f"📝 <b>Description:</b>\n"
-        f"{report.get('description') or 'Not provided'}\n\n"
-        f"🔗 <b>Proof:</b>\n"
-        f"{report.get('proof_link') or 'Not provided'}"
-    )
-
-    await query.edit_message_text(
-        text,
-        parse_mode="HTML",
-        disable_web_page_preview=True,
-        reply_markup=InlineKeyboardMarkup([
+    await show_admin_message(
+        query,
+        "\n".join(lines),
+        InlineKeyboardMarkup([
             [
                 InlineKeyboardButton(
-                    "🔙 Back to Appeal",
-                    callback_data=f"view_appeal_{appeal_id}"
+                    "⬅️ Back",
+                    callback_data="admin_management"
                 )
             ]
         ])
     )
 
 
-# =====================================================
-# APPROVE APPEAL
-# =====================================================
-
-async def approve_appeal(
-    update: Update,
-    context: ContextTypes.DEFAULT_TYPE
-):
+async def super_admin_list(update, context):
 
     query = update.callback_query
 
-    if not await admin_only(update):
+    if not private_super_admin_only(update):
+        await deny(query)
         return
 
-    appeal_id = extract_appeal_id(
-        query.data,
-        "approve_appeal_"
+    await query.answer()
+
+    lines = ["<b>👑 Super Admins</b>\n"]
+
+    for user_id in config.SUPER_ADMIN_IDS:
+
+        lines.append(
+            f"• <code>{esc(user_id)}</code>"
+        )
+
+    await show_admin_message(
+        query,
+        "\n".join(lines),
+        InlineKeyboardMarkup([
+            [
+                InlineKeyboardButton(
+                    "⬅️ Back",
+                    callback_data="admin_management"
+                )
+            ]
+        ])
     )
 
-    if not appeal_id:
 
-        await query.answer(
-            "Invalid appeal ID.",
-            show_alert=True
+async def remove_moderator(update, context):
+
+    query = update.callback_query
+
+    if not private_super_admin_only(update):
+        await deny(query)
+        return
+
+    await query.answer()
+
+    moderators = database.get_all_moderators() or []
+
+    rows = []
+
+    for moderator in moderators:
+
+        user_id = moderator.get("user_id")
+
+        rows.append([
+            InlineKeyboardButton(
+                f"➖ Remove {user_id}",
+                callback_data=f"remove_mod_{user_id}"
+            )
+        ])
+
+    rows.append([
+        InlineKeyboardButton(
+            "⬅️ Back",
+            callback_data="admin_management"
+        )
+    ])
+
+    if not moderators:
+
+        await show_admin_message(
+            query,
+            "No moderators available to remove.",
+            admin_back_keyboard()
         )
 
         return
 
-    appeal = database.get_appeal(appeal_id)
+    await show_admin_message(
+        query,
+        "<b>Select moderator to remove:</b>",
+        InlineKeyboardMarkup(rows)
+    )
 
-    if not appeal:
 
-        await query.answer(
-            "Appeal not found.",
-            show_alert=True
-        )
+async def select_remove_moderator(update, context):
 
+    query = update.callback_query
+
+    if not private_super_admin_only(update):
+        await deny(query)
         return
 
-    current_status = appeal_status(appeal)
+    try:
 
-    if current_status != "pending":
+        user_id = int(
+            query.data.replace("remove_mod_", "", 1)
+        )
+
+    except ValueError:
 
         await query.answer(
-            already_reviewed_message(current_status),
+            "Invalid user ID.",
             show_alert=True
         )
 
@@ -579,278 +855,1158 @@ async def approve_appeal(
 
     await query.answer()
 
-    success = database.update_appeal_status(
-        appeal_id,
-        "Approved",
-        admin_id=query.from_user.id,
-        reviewed_by=(
-            query.from_user.username
-            or str(query.from_user.id)
-        )
-    )
+    if is_super_admin(user_id):
 
-    if not success:
-
-        latest_appeal = database.get_appeal(appeal_id)
-
-        latest_status = appeal_status(latest_appeal)
-
-        await edit_review_message(
+        await show_admin_message(
             query,
-            already_reviewed_message(latest_status)
+            "Super Admin cannot be removed as a Moderator."
         )
 
         return
 
-    await log_appeal_activity(
-        query.from_user,
-        "approve_appeal",
-        appeal_id,
-        f"Approved appeal {appeal_id}"
+    context.user_data["pending_remove_moderator"] = user_id
+
+    markup = InlineKeyboardMarkup([
+        [
+            InlineKeyboardButton(
+                "✅ Confirm Remove",
+                callback_data="confirm_remove_moderator"
+            )
+        ],
+        [
+            InlineKeyboardButton(
+                "❌ Cancel",
+                callback_data="cancel_admin_action"
+            )
+        ]
+    ])
+
+    await show_admin_message(
+        query,
+        f"Remove moderator <code>{user_id}</code>?",
+        markup
     )
 
-    report_id = appeal.get("report_id")
 
-    report = (
-        database.get_report(report_id)
-        if report_id else None
+async def confirm_remove_moderator(update, context):
+
+    query = update.callback_query
+
+    if not private_super_admin_only(update):
+        await deny(query)
+        return
+
+    await query.answer()
+
+    user_id = context.user_data.pop(
+        "pending_remove_moderator",
+        None
     )
 
-    if not report:
+    if not user_id:
 
-        await edit_review_message(
+        await show_admin_message(
             query,
-            f"⚠️ Appeal {appeal_id} approved in database, "
-            "but the related report could not be found."
+            "No moderator selected.",
+            admin_back_keyboard()
         )
 
         return
-
-    # Update existing exposure post.
 
     try:
 
-        channel_updated = await channel_handlers.publish_appeal_cleared(
+        removed = database.remove_moderator(user_id)
+
+        if not removed:
+
+            await show_admin_message(
+                query,
+                "Moderator was not found.",
+                admin_back_keyboard()
+            )
+
+            return
+
+        await log_admin_action(
             context,
-            report
+            query.from_user.id,
+            "REMOVE_MODERATOR",
+            str(user_id),
+            target_id=str(user_id)
+        )
+
+        await show_admin_message(
+            query,
+            f"✅ Moderator <code>{user_id}</code> removed.",
+            admin_back_keyboard()
         )
 
     except Exception:
 
-        logger.exception(
-            "Exposure post update failed for appeal %s",
-            appeal_id
-        )
+        logger.exception("Moderator removal failed")
 
-        channel_updated = False
-
-    if not channel_updated:
-
-        await log_appeal_activity(
-            query.from_user,
-            "appeal_exposure_update_failed",
-            appeal_id,
-            f"Exposure post update failed for appeal {appeal_id}"
-        )
-
-        await edit_review_message(
+        await show_admin_message(
             query,
-            f"⚠️ Appeal {appeal_id} approved in database.\n\n"
-            "However, the existing exposure post could not be updated. "
-            "Please check channel permissions and message reference."
+            "Unable to remove moderator.",
+            admin_back_keyboard()
         )
 
-        return
-
-    # Notify appeal owner.
-
-    user_id = appeal.get("user_id")
-
-    if user_id:
-
-        try:
-
-            await context.bot.send_message(
-                chat_id=user_id,
-                text=(
-                    f"✅ Your appeal {appeal_id} has been approved.\n\n"
-                    "The related exposure post has been updated."
-                )
-            )
-
-        except Exception:
-
-            logger.warning(
-                "Could not notify appeal owner %s",
-                user_id
-            )
-
-    await edit_review_message(
-        query,
-        f"✅ Appeal {appeal_id} approved.\n\n"
-        "The exposure post has been updated successfully."
-    )
-
 
 # =====================================================
-# REJECT APPEAL
+# BROADCAST
 # =====================================================
 
-async def reject_appeal(
-    update: Update,
-    context: ContextTypes.DEFAULT_TYPE
-):
+async def broadcast_menu(update, context):
 
     query = update.callback_query
 
-    if not await admin_only(update):
-        return
-
-    appeal_id = extract_appeal_id(
-        query.data,
-        "reject_appeal_"
-    )
-
-    if not appeal_id:
-
-        await query.answer(
-            "Invalid appeal ID.",
-            show_alert=True
-        )
-
-        return
-
-    appeal = database.get_appeal(appeal_id)
-
-    if not appeal:
-
-        await query.answer(
-            "Appeal not found.",
-            show_alert=True
-        )
-
-        return
-
-    current_status = appeal_status(appeal)
-
-    if current_status != "pending":
-
-        await query.answer(
-            already_reviewed_message(current_status),
-            show_alert=True
-        )
-
+    if not private_super_admin_only(update):
+        await deny(query)
         return
 
     await query.answer()
 
-    success = database.update_appeal_status(
-        appeal_id,
-        "Rejected",
-        admin_id=query.from_user.id,
-        reviewed_by=(
-            query.from_user.username
-            or str(query.from_user.id)
-        )
+    context.user_data["admin_state"] = "broadcast_message"
+
+    await show_admin_message(
+        query,
+        "<b>📢 Broadcast</b>\n\n"
+        "Send the text message you want to broadcast "
+        "to all registered bot users.",
+        cancel_keyboard()
     )
 
-    if not success:
 
-        latest_appeal = database.get_appeal(appeal_id)
+async def receive_broadcast(update, context):
 
-        latest_status = appeal_status(latest_appeal)
+    if not private_super_admin_only(update):
+        return
 
-        await edit_review_message(
-            query,
-            already_reviewed_message(latest_status)
+    if context.user_data.get("admin_state") != "broadcast_message":
+        return
+
+    message = update.message
+
+    if not message or not message.text:
+
+        if message:
+            await message.reply_text(
+                "Please send a text message for broadcast."
+            )
+
+        return
+
+    context.user_data["broadcast_text"] = message.text
+    context.user_data["admin_state"] = "broadcast_confirm"
+
+    markup = InlineKeyboardMarkup([
+        [
+            InlineKeyboardButton(
+                "✅ Send Broadcast",
+                callback_data="confirm_broadcast"
+            )
+        ],
+        [
+            InlineKeyboardButton(
+                "❌ Cancel",
+                callback_data="cancel_admin_action"
+            )
+        ]
+    ])
+
+    await message.reply_text(
+        "<b>Broadcast Preview</b>\n\n"
+        f"{esc(message.text)}",
+        reply_markup=markup,
+        parse_mode=ParseMode.HTML
+    )
+
+
+async def confirm_broadcast(update, context):
+
+    query = update.callback_query
+
+    if not private_super_admin_only(update):
+        await deny(query)
+        return
+
+    if context.user_data.get("admin_state") != "broadcast_confirm":
+
+        await query.answer(
+            "Broadcast session expired.",
+            show_alert=True
         )
 
         return
 
-    await log_appeal_activity(
-        query.from_user,
-        "reject_appeal",
-        appeal_id,
-        f"Rejected appeal {appeal_id}"
+    text = context.user_data.get("broadcast_text")
+
+    if not text:
+
+        await query.answer(
+            "No broadcast message found.",
+            show_alert=True
+        )
+
+        return
+
+    await query.answer(
+        "Broadcast started."
     )
 
-    # Notify appeal owner.
+    # Fetch registered users from database.
+    users = database.get_all_users() or []
 
-    user_id = appeal.get("user_id")
+    unique_ids = set()
+    user_ids = []
 
-    if user_id:
+    for user in users:
+
+        raw_id = get_user_id_from_row(user)
+
+        try:
+            user_id = int(raw_id)
+
+        except (TypeError, ValueError):
+            continue
+
+        if user_id <= 0 or user_id in unique_ids:
+            continue
+
+        unique_ids.add(user_id)
+        user_ids.append(user_id)
+
+    total = len(user_ids)
+    success = 0
+    failed = 0
+
+    await show_admin_message(
+        query,
+        "⏳ Broadcast started.\n\n"
+        f"👥 Registered recipients: <b>{total}</b>\n"
+        "Please wait..."
+    )
+
+    delay = getattr(
+        config,
+        "BROADCAST_DELAY",
+        0.05
+    )
+
+    try:
+        delay = max(0, float(delay))
+
+    except (TypeError, ValueError):
+        delay = 0.05
+
+    for user_id in user_ids:
 
         try:
 
             await context.bot.send_message(
                 chat_id=user_id,
-                text=(
-                    f"❌ Your appeal {appeal_id} has been rejected.\n\n"
-                    "The original report status remains unchanged."
-                )
+                text=text
+            )
+
+            success += 1
+
+        except TelegramError as error:
+
+            failed += 1
+
+            logger.warning(
+                "Broadcast delivery failed for user %s: %s",
+                user_id,
+                error
             )
 
         except Exception:
 
-            logger.warning(
-                "Could not notify appeal owner %s",
+            failed += 1
+
+            logger.exception(
+                "Unexpected broadcast error for user %s",
                 user_id
             )
 
-    await edit_review_message(
+        if delay:
+            await asyncio.sleep(delay)
+
+    context.user_data.pop("admin_state", None)
+    context.user_data.pop("broadcast_text", None)
+
+    result = (
+        "<b>✅ Broadcast Completed</b>\n\n"
+        f"👥 Total Recipients: <b>{total}</b>\n"
+        f"✅ Successful: <b>{success}</b>\n"
+        f"❌ Failed: <b>{failed}</b>\n"
+        f"📊 Completed: <b>{success + failed}/{total}</b>"
+    )
+
+    await show_admin_message(
         query,
-        f"❌ Appeal {appeal_id} rejected."
+        result,
+        admin_back_keyboard()
+    )
+
+    await log_admin_action(
+        context,
+        query.from_user.id,
+        "BROADCAST",
+        f"Total: {total}, Success: {success}, Failed: {failed}"
     )
 
 
 # =====================================================
-# REGISTER HANDLERS
+# BACKUP & RESTORE
 # =====================================================
 
-def register_appeal_handlers(application):
+async def backup_menu(update, context):
 
+    query = update.callback_query
+
+    if not private_super_admin_only(update):
+        await deny(query)
+        return
+
+    await query.answer()
+
+    markup = InlineKeyboardMarkup([
+        [
+            InlineKeyboardButton(
+                "💾 Create Backup",
+                callback_data="create_backup"
+            )
+        ],
+        [
+            InlineKeyboardButton(
+                "♻️ Restore Backup",
+                callback_data="restore_backup"
+            )
+        ],
+        [
+            InlineKeyboardButton(
+                "⬅️ Admin Panel",
+                callback_data="admin_panel"
+            )
+        ]
+    ])
+
+    await show_admin_message(
+        query,
+        "<b>💾 Backup & Restore</b>\n\n"
+        "Select an option:",
+        markup
+    )
+
+
+async def create_backup(update, context):
+
+    query = update.callback_query
+
+    if not private_super_admin_only(update):
+        await deny(query)
+        return
+
+    await query.answer()
+
+    backup_path = None
+
+    try:
+
+        backup_dir = os.path.join(
+            os.path.dirname(database.DATABASE_FILE) or ".",
+            "backups"
+        )
+
+        os.makedirs(backup_dir, exist_ok=True)
+
+        timestamp = datetime.now(
+            TIMEZONE
+        ).strftime("%Y%m%d_%H%M%S")
+
+        backup_path = os.path.join(
+            backup_dir,
+            f"expose_mafia_{timestamp}.db"
+        )
+
+        database.create_database_backup(
+            backup_path
+        )
+
+        if not os.path.exists(backup_path):
+            raise FileNotFoundError(
+                "Backup file was not created."
+            )
+
+        database.add_backup_history(
+            file_name=os.path.basename(backup_path),
+            backup_type="Manual",
+            created_by=query.from_user.id
+        )
+
+        with open(backup_path, "rb") as backup_file:
+
+            await context.bot.send_document(
+                chat_id=query.from_user.id,
+                document=backup_file,
+                filename=os.path.basename(backup_path),
+                caption="✅ Expose Mafia Database Backup"
+            )
+
+        await log_admin_action(
+            context,
+            query.from_user.id,
+            "CREATE_BACKUP",
+            os.path.basename(backup_path)
+        )
+
+        await show_admin_message(
+            query,
+            "✅ Backup created and sent to your private chat.",
+            admin_back_keyboard()
+        )
+
+    except Exception:
+
+        logger.exception("Backup creation failed")
+
+        await show_admin_message(
+            query,
+            "❌ Backup creation failed. Check server logs.",
+            admin_back_keyboard()
+        )
+
+
+async def restore_backup(update, context):
+
+    query = update.callback_query
+
+    if not private_super_admin_only(update):
+        await deny(query)
+        return
+
+    await query.answer()
+
+    context.user_data["admin_state"] = "restore_backup"
+
+    await show_admin_message(
+        query,
+        "<b>♻️ Restore Backup</b>\n\n"
+        "Send the SQLite database backup file as a document.\n\n"
+        "Only a valid Expose Mafia database backup can be restored.",
+        cancel_keyboard()
+    )
+
+
+async def receive_restore_backup(update, context):
+
+    if not private_super_admin_only(update):
+        return
+
+    if context.user_data.get("admin_state") != "restore_backup":
+        return
+
+    document = update.message.document
+
+    if not document:
+
+        await update.message.reply_text(
+            "Please send a database file as a document."
+        )
+
+        return
+
+    filename = document.file_name or ""
+
+    if not filename.lower().endswith(
+        (".db", ".sqlite", ".sqlite3")
+    ):
+
+        await update.message.reply_text(
+            "Invalid file. Please send an SQLite database backup."
+        )
+
+        return
+
+    file = await context.bot.get_file(
+        document.file_id
+    )
+
+    backup_path = os.path.join(
+        tempfile.gettempdir(),
+        f"expose_restore_{update.effective_user.id}.db"
+    )
+
+    await file.download_to_drive(
+        backup_path
+    )
+
+    try:
+
+        if not database.validate_backup_file(backup_path):
+
+            os.remove(backup_path)
+
+            await update.message.reply_text(
+                "Invalid database backup. Restore cancelled."
+            )
+
+            return
+
+        context.user_data["restore_path"] = backup_path
+        context.user_data["admin_state"] = "restore_confirm"
+
+        markup = InlineKeyboardMarkup([
+            [
+                InlineKeyboardButton(
+                    "✅ Confirm Restore",
+                    callback_data="confirm_restore"
+                )
+            ],
+            [
+                InlineKeyboardButton(
+                    "❌ Cancel",
+                    callback_data="cancel_admin_action"
+                )
+            ]
+        ])
+
+        await update.message.reply_text(
+            "<b>⚠️ Restore Confirmation</b>\n\n"
+            "The current database will be replaced by this backup.\n"
+            "A safety backup of the current database will be created first.\n\n"
+            "Continue?",
+            reply_markup=markup,
+            parse_mode=ParseMode.HTML
+        )
+
+    except Exception:
+
+        logger.exception("Backup validation failed")
+
+        await update.message.reply_text(
+            "Backup validation failed."
+        )
+
+
+async def confirm_restore(update, context):
+
+    query = update.callback_query
+
+    if not private_super_admin_only(update):
+        await deny(query)
+        return
+
+    await query.answer()
+
+    if context.user_data.get("admin_state") != "restore_confirm":
+
+        await show_admin_message(
+            query,
+            "Restore session expired.",
+            admin_back_keyboard()
+        )
+
+        return
+
+    backup_path = context.user_data.get("restore_path")
+
+    try:
+
+        if not backup_path or not os.path.exists(backup_path):
+            raise FileNotFoundError(
+                "Backup file not found."
+            )
+
+        database.restore_database_backup(
+            backup_path
+        )
+
+        await log_admin_action(
+            context,
+            query.from_user.id,
+            "RESTORE_BACKUP",
+            os.path.basename(backup_path)
+        )
+
+        await show_admin_message(
+            query,
+            "✅ Database restore completed.",
+            admin_back_keyboard()
+        )
+
+    except Exception:
+
+        logger.exception("Database restore failed")
+
+        await show_admin_message(
+            query,
+            "❌ Database restore failed. Check server logs.",
+            admin_back_keyboard()
+        )
+
+    finally:
+
+        context.user_data.pop("admin_state", None)
+        context.user_data.pop("restore_path", None)
+
+        if backup_path and os.path.exists(backup_path):
+
+            try:
+                os.remove(backup_path)
+
+            except OSError:
+                pass
+
+
+# =====================================================
+# BANNER MANAGEMENT
+# =====================================================
+
+async def banner_management(update, context):
+
+    query = update.callback_query
+
+    if not private_super_admin_only(update):
+        await deny(query)
+        return
+
+    await query.answer()
+
+    markup = InlineKeyboardMarkup([
+        [
+            InlineKeyboardButton(
+                "🖼 Set Welcome Banner",
+                callback_data="set_welcome_banner"
+            )
+        ],
+        [
+            InlineKeyboardButton(
+                "🖼 Set Exposure Banner",
+                callback_data="set_exposure_banner"
+            )
+        ],
+        [
+            InlineKeyboardButton(
+                "🖼 Set Appeal Cleared Banner",
+                callback_data="set_appeal_banner"
+            )
+        ],
+        [
+            InlineKeyboardButton(
+                "🗑 Remove Welcome Banner",
+                callback_data="remove_welcome_banner"
+            )
+        ],
+        [
+            InlineKeyboardButton(
+                "🗑 Remove Exposure Banner",
+                callback_data="remove_exposure_banner"
+            )
+        ],
+        [
+            InlineKeyboardButton(
+                "🗑 Remove Appeal Banner",
+                callback_data="remove_appeal_banner"
+            )
+        ],
+        [
+            InlineKeyboardButton(
+                "⬅️ Admin Panel",
+                callback_data="admin_panel"
+            )
+        ]
+    ])
+
+    await show_admin_message(
+        query,
+        "<b>🖼 Banner Management</b>\n\n"
+        "Select the banner you want to update or remove.",
+        markup
+    )
+
+
+async def set_banner(update, context):
+
+    query = update.callback_query
+
+    if not private_super_admin_only(update):
+        await deny(query)
+        return
+
+    await query.answer()
+
+    banner_type = query.data.replace(
+        "set_", ""
+    ).replace(
+        "_banner", ""
+    )
+
+    if banner_type not in {
+        "welcome",
+        "exposure",
+        "appeal"
+    }:
+
+        await show_admin_message(
+            query,
+            "⚠️ Invalid banner type.",
+            admin_back_keyboard()
+        )
+
+        return
+
+    context.user_data["admin_state"] = (
+        f"set_{banner_type}_banner"
+    )
+
+    await show_admin_message(
+        query,
+        f"<b>🖼 Set {banner_type.title()} Banner</b>\n\n"
+        "Send the new banner as a photo.",
+        cancel_keyboard()
+    )
+
+
+async def remove_banner(update, context):
+
+    query = update.callback_query
+
+    if not private_super_admin_only(update):
+        await deny(query)
+        return
+
+    await query.answer()
+
+    banner_type = query.data.replace(
+        "remove_", ""
+    ).replace(
+        "_banner", ""
+    )
+
+    if banner_type not in {
+        "welcome",
+        "exposure",
+        "appeal"
+    }:
+
+        await show_admin_message(
+            query,
+            "⚠️ Invalid banner type.",
+            admin_back_keyboard()
+        )
+
+        return
+
+    try:
+
+        removed = database.remove_banner(
+            banner_type
+        )
+
+        if removed:
+
+            message = (
+                f"✅ {banner_type.title()} banner removed."
+            )
+
+        else:
+
+            message = (
+                f"No {banner_type.title()} banner was saved."
+            )
+
+        await log_admin_action(
+            context,
+            query.from_user.id,
+            "REMOVE_BANNER",
+            banner_type
+        )
+
+        await show_admin_message(
+            query,
+            message,
+            admin_back_keyboard()
+        )
+
+    except Exception:
+
+        logger.exception("Banner removal failed")
+
+        await show_admin_message(
+            query,
+            "Unable to remove banner.",
+            admin_back_keyboard()
+        )
+
+
+async def receive_banner_photo(update, context):
+
+    if not private_super_admin_only(update):
+        return
+
+    state = context.user_data.get("admin_state")
+
+    banner_types = {
+        "set_welcome_banner": "welcome",
+        "set_exposure_banner": "exposure",
+        "set_appeal_banner": "appeal",
+    }
+
+    if state not in banner_types:
+        return
+
+    banner_type = banner_types[state]
+
+    if not update.message.photo:
+        return
+
+    file_id = update.message.photo[-1].file_id
+
+    try:
+
+        database.set_banner(
+            banner_type,
+            file_id
+        )
+
+        context.user_data.pop(
+            "admin_state",
+            None
+        )
+
+        await log_admin_action(
+            context,
+            update.effective_user.id,
+            "SET_BANNER",
+            banner_type
+        )
+
+        await update.message.reply_text(
+            f"✅ <b>{banner_type.title()} banner saved successfully.</b>\n\n"
+            "The banner is stored permanently in the database.",
+            parse_mode=ParseMode.HTML,
+            reply_markup=admin_keyboard(True)
+        )
+
+    except Exception:
+
+        logger.exception("Banner saving failed")
+
+        await update.message.reply_text(
+            "❌ Unable to save banner. Please check server logs."
+        )
+
+
+# =====================================================
+# ADMIN TEXT ROUTER
+# =====================================================
+
+async def admin_text_router(update, context):
+
+    if not update.message:
+        return
+
+    if not private_admin_only(update):
+        return
+
+    state = context.user_data.get("admin_state")
+
+    text = (
+        update.message.text or ""
+    ).strip()
+
+    # -----------------------------
+    # ADD MODERATOR
+    # -----------------------------
+
+    if state == "add_moderator":
+
+        if not is_super_admin(update.effective_user.id):
+            return
+
+        try:
+
+            user_id = int(text)
+
+            if user_id <= 0:
+                raise ValueError
+
+            if is_super_admin(user_id):
+
+                await update.message.reply_text(
+                    "This user is already a Super Admin."
+                )
+
+                return
+
+            added = database.add_moderator(
+                user_id=user_id,
+                added_by=update.effective_user.id
+            )
+
+            if not added:
+
+                await update.message.reply_text(
+                    "This user is already a moderator."
+                )
+
+                return
+
+            context.user_data.pop(
+                "admin_state",
+                None
+            )
+
+            await log_admin_action(
+                context,
+                update.effective_user.id,
+                "ADD_MODERATOR",
+                str(user_id),
+                target_id=str(user_id)
+            )
+
+            await update.message.reply_text(
+                f"✅ Moderator added: <code>{user_id}</code>",
+                parse_mode=ParseMode.HTML,
+                reply_markup=admin_keyboard(True)
+            )
+
+        except ValueError:
+
+            await update.message.reply_text(
+                "Please enter a valid numeric Telegram User ID."
+            )
+
+        except Exception:
+
+            logger.exception("Add moderator failed")
+
+            await update.message.reply_text(
+                "Unable to add moderator. Check database logs."
+            )
+
+        return
+
+    # -----------------------------
+    # BROADCAST
+    # -----------------------------
+
+    if state == "broadcast_message":
+
+        if not is_super_admin(update.effective_user.id):
+            return
+
+        await receive_broadcast(
+            update,
+            context
+        )
+
+        return
+
+
+# =====================================================
+# REGISTER ADMIN HANDLERS
+# =====================================================
+
+def register_admin_handlers(application):
+
+    # Keep the activity-log route first and support old panel messages too.
     application.add_handler(
         CallbackQueryHandler(
-            appeal_management,
-            pattern=r"^appeal_management$"
+            admin_activity_log,
+            pattern=r"^(open_admin_activity_log|admin_activity_log)$"
+        )
+    )
+
+    application.add_handler(
+        CommandHandler(
+            "admin",
+            admin_panel
         )
     )
 
     application.add_handler(
         CallbackQueryHandler(
-            pending_appeals,
-            pattern=r"^pending_appeals$"
+            admin_panel,
+            pattern=r"^admin_panel$"
         )
     )
 
     application.add_handler(
         CallbackQueryHandler(
-            view_appeal_report,
-            pattern=r"^view_appeal_report_[A-Za-z0-9-]+$"
+            close_admin,
+            pattern=r"^close_admin$"
         )
     )
 
     application.add_handler(
         CallbackQueryHandler(
-            approve_appeal,
-            pattern=r"^approve_appeal_[A-Za-z0-9-]+$"
+            cancel_admin_action,
+            pattern=r"^cancel_admin_action$"
+        )
+    )
+
+    # Dashboard
+
+    application.add_handler(
+        CallbackQueryHandler(
+            dashboard,
+            pattern=r"^dashboard$"
+        )
+    )
+
+    # Moderator management
+
+    application.add_handler(
+        CallbackQueryHandler(
+            moderator_management,
+            pattern=r"^admin_management$"
         )
     )
 
     application.add_handler(
         CallbackQueryHandler(
-            reject_appeal,
-            pattern=r"^reject_appeal_[A-Za-z0-9-]+$"
+            add_moderator,
+            pattern=r"^add_moderator$"
         )
     )
 
     application.add_handler(
         CallbackQueryHandler(
-            view_appeal,
-            pattern=r"^view_appeal_[A-Za-z0-9-]+$"
+            remove_moderator,
+            pattern=r"^remove_moderator$"
         )
+    )
+
+    application.add_handler(
+        CallbackQueryHandler(
+            moderator_list,
+            pattern=r"^moderator_list$"
+        )
+    )
+
+    application.add_handler(
+        CallbackQueryHandler(
+            super_admin_list,
+            pattern=r"^super_admin_list$"
+        )
+    )
+
+    application.add_handler(
+        CallbackQueryHandler(
+            select_remove_moderator,
+            pattern=r"^remove_mod_[0-9]+$"
+        )
+    )
+
+    application.add_handler(
+        CallbackQueryHandler(
+            confirm_remove_moderator,
+            pattern=r"^confirm_remove_moderator$"
+        )
+    )
+
+    # Broadcast
+
+    application.add_handler(
+        CallbackQueryHandler(
+            broadcast_menu,
+            pattern=r"^broadcast_menu$"
+        )
+    )
+
+    application.add_handler(
+        CallbackQueryHandler(
+            confirm_broadcast,
+            pattern=r"^confirm_broadcast$"
+        )
+    )
+
+    # Backup
+
+    application.add_handler(
+        CallbackQueryHandler(
+            backup_menu,
+            pattern=r"^backup_menu$"
+        )
+    )
+
+    application.add_handler(
+        CallbackQueryHandler(
+            create_backup,
+            pattern=r"^create_backup$"
+        )
+    )
+
+    application.add_handler(
+        CallbackQueryHandler(
+            restore_backup,
+            pattern=r"^restore_backup$"
+        )
+    )
+
+    application.add_handler(
+        CallbackQueryHandler(
+            confirm_restore,
+            pattern=r"^confirm_restore$"
+        )
+    )
+
+    # Banners
+
+    application.add_handler(
+        CallbackQueryHandler(
+            banner_management,
+            pattern=r"^banner_management$"
+        )
+    )
+
+    application.add_handler(
+        CallbackQueryHandler(
+            set_banner,
+            pattern=r"^set_(welcome_banner|exposure_banner|appeal_banner)$"
+        )
+    )
+
+    application.add_handler(
+        CallbackQueryHandler(
+            remove_banner,
+            pattern=r"^remove_(welcome_banner|exposure_banner|appeal_banner)$"
+        )
+    )
+
+    # Photo handler
+
+    application.add_handler(
+        MessageHandler(
+            filters.PHOTO,
+            receive_banner_photo
+        ),
+        group=1
+    )
+
+    # Document handler
+
+    application.add_handler(
+        MessageHandler(
+            filters.Document.ALL,
+            receive_restore_backup
+        ),
+        group=1
+    )
+
+    # Text handler
+
+    application.add_handler(
+        MessageHandler(
+            filters.TEXT & ~filters.COMMAND,
+            admin_text_router
+        ),
+        group=1
     )
 
     logger.info(
-        "Appeal handlers registered successfully."
+        "Admin handlers registered successfully."
     )
