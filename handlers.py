@@ -828,9 +828,14 @@ async def start_appeal(update, context):
         await query.answer("Report not found.", show_alert=True)
         return
 
-    if report.get("reporter_id") != query.from_user.id:
+    reported_chat_id = (
+        report.get("scammer_chat_id")
+        or report.get("linked_scammer_chat_id")
+    )
+
+    if reported_chat_id != query.from_user.id:
         await query.answer(
-            "You can only appeal your own report.",
+            "You can only appeal a report filed against your account.",
             show_alert=True
         )
         return
@@ -939,8 +944,19 @@ async def submit_appeal(update, context):
 
         # Re-check ownership/status before writing, then create the appeal.
         report = database.get_report(data["report_id"])
-        if (not report or report.get("reporter_id") != query.from_user.id
-                or report.get("status") != "Approved"):
+        reported_chat_id = (
+            (
+                report.get("scammer_chat_id")
+                or report.get("linked_scammer_chat_id")
+            )
+            if report else None
+        )
+
+        if (
+            not report
+            or reported_chat_id != query.from_user.id
+            or report.get("status") != "Approved"
+        ):
             raise ValueError("Report is no longer eligible for appeal.")
 
         appeal_id = database.create_appeal(
