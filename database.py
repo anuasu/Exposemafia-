@@ -719,6 +719,7 @@ def get_report(report_id):
             """
             SELECT
                 reports.*,
+                scammers.chat_id AS linked_scammer_chat_id,
                 scammers.yd_score,
                 scammers.total_approved_reports,
                 scammers.is_cleared
@@ -743,12 +744,17 @@ def get_user_reports(user_id):
     try:
         rows = conn.execute(
             """
-            SELECT *
+            SELECT reports.*
             FROM reports
-            WHERE reporter_id = ?
-            ORDER BY id DESC
+            LEFT JOIN scammers
+                ON reports.scammer_id = scammers.id
+            WHERE (
+                reports.scammer_chat_id = ?
+                OR scammers.chat_id = ?
+            )
+            ORDER BY reports.id DESC
             """,
-            (user_id,)
+            (user_id, user_id)
         ).fetchall()
 
         return [dict(row) for row in rows]
@@ -990,13 +996,18 @@ def create_appeal(
 
         report = conn.execute(
             """
-            SELECT *
+            SELECT reports.*
             FROM reports
-            WHERE report_id = ?
-              AND reporter_id = ?
-              AND status = 'Approved'
+            LEFT JOIN scammers
+                ON reports.scammer_id = scammers.id
+            WHERE reports.report_id = ?
+              AND (
+                    reports.scammer_chat_id = ?
+                    OR scammers.chat_id = ?
+                  )
+              AND reports.status = 'Approved'
             """,
-            (report_id, user_id)
+            (report_id, user_id, user_id)
         ).fetchone()
 
         if not report:
