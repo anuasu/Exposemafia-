@@ -238,6 +238,40 @@ def appeal_detail_keyboard(appeal_id):
     ])
 
 
+async def show_appeal_admin_message(query, text, markup=None):
+    """Display appeal-admin screens for text or photo-based panels."""
+    try:
+        await query.edit_message_text(
+            text=text,
+            reply_markup=markup,
+            parse_mode="HTML",
+            disable_web_page_preview=True
+        )
+        return
+    except Exception:
+        logger.debug("Appeal panel text edit unavailable; trying caption.", exc_info=True)
+
+    try:
+        await query.edit_message_caption(
+            caption=text,
+            reply_markup=markup,
+            parse_mode="HTML"
+        )
+        return
+    except Exception:
+        logger.debug("Appeal panel caption edit unavailable; sending a new message.", exc_info=True)
+
+    try:
+        await query.message.reply_text(
+            text=text,
+            reply_markup=markup,
+            parse_mode="HTML",
+            disable_web_page_preview=True
+        )
+    except Exception:
+        logger.exception("Unable to display appeal admin panel.")
+
+
 # =====================================================
 # APPEAL MANAGEMENT PANEL
 # =====================================================
@@ -254,11 +288,11 @@ async def appeal_management(
 
     await query.answer()
 
-    await query.edit_message_text(
+    await show_appeal_admin_message(
+        query,
         "⚖️ <b>APPEAL MANAGEMENT</b>\n\n"
         "Manage and review user appeals below:",
-        parse_mode="HTML",
-        reply_markup=InlineKeyboardMarkup([
+        InlineKeyboardMarkup([
             [
                 InlineKeyboardButton(
                     "⏳ PENDING APPEALS",
