@@ -604,21 +604,16 @@ def main():
         .build()
     )
 
-    # Register user handlers.
-
-    register_handlers(application)
-
-    # Register admin handlers.
-
+    # Register privileged/admin callbacks first so user callback patterns
+    # cannot intercept an admin action in the same handler group.
     register_admin_handlers(application)
-
-    # Register moderation handlers.
 
     register_moderation_handlers(application)
 
-    # Register appeal handlers.
-
     register_appeal_handlers(application)
+
+    # Register user handlers after admin and moderation routes.
+    register_handlers(application)
 
     logger.info(
         "All handlers registered successfully."
