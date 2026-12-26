@@ -239,6 +239,43 @@ def appeal_detail_keyboard(appeal_id):
 
 
 # =====================================================
+# APPEAL MANAGEMENT PANEL
+# =====================================================
+
+async def appeal_management(
+    update: Update,
+    context: ContextTypes.DEFAULT_TYPE
+):
+
+    query = update.callback_query
+
+    if not await admin_only(update):
+        return
+
+    await query.answer()
+
+    await query.edit_message_text(
+        "⚖️ <b>APPEAL MANAGEMENT</b>\n\n"
+        "Manage and review user appeals below:",
+        parse_mode="HTML",
+        reply_markup=InlineKeyboardMarkup([
+            [
+                InlineKeyboardButton(
+                    "⏳ PENDING APPEALS",
+                    callback_data="pending_appeals"
+                )
+            ],
+            [
+                InlineKeyboardButton(
+                    "⬅️ ADMIN PANEL",
+                    callback_data="admin_panel"
+                )
+            ]
+        ])
+    )
+
+
+# =====================================================
 # PENDING APPEALS
 # =====================================================
 
@@ -737,6 +774,13 @@ async def reject_appeal(
 # =====================================================
 
 def register_appeal_handlers(application):
+
+    application.add_handler(
+        CallbackQueryHandler(
+            appeal_management,
+            pattern=r"^appeal_management$"
+        )
+    )
 
     application.add_handler(
         CallbackQueryHandler(
