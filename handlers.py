@@ -818,7 +818,6 @@ async def appeal_menu(update, context):
 async def start_appeal(update, context):
 
     query = update.callback_query
-    await query.answer()
 
     report_id = query.data.replace("appeal_", "", 1)
 
@@ -846,6 +845,10 @@ async def start_appeal(update, context):
             show_alert=True
         )
         return
+
+    # Answer only after eligibility checks pass; error branches above
+    # already answer with their own alert.
+    await query.answer()
 
     context.user_data["appeal_data"] = {"report_id": report_id}
     context.user_data["appeal_prompt_message_id"] = query.message.message_id
@@ -1305,7 +1308,7 @@ def register_handlers(application):
     application.add_handler(
         CallbackQueryHandler(
             start_appeal,
-            pattern=r"^appeal_[A-Za-z0-9-]+$"
+            pattern=r"^appeal_(?!management$)[A-Za-z0-9-]+$"
         )
     )
 
