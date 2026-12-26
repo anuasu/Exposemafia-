@@ -52,13 +52,9 @@ def esc(value):
 def is_super_admin(user_id):
     try:
         user_id = int(user_id)
-
-        return user_id in [
-            int(admin_id)
-            for admin_id in config.SUPER_ADMIN_IDS
-        ]
-
-    except (TypeError, ValueError):
+        configured_ids = getattr(config, "SUPER_ADMIN_IDS", []) or []
+        return user_id in {int(admin_id) for admin_id in configured_ids}
+    except (TypeError, ValueError, AttributeError):
         return False
 
 
@@ -517,99 +513,129 @@ async def dashboard(update, context):
 
 
 # =====================================================
-# ADMIN ACTIVITY LOG
+# ADMIN ACTIVITY LOG - PAGINATED (30 PER PAGE)
 # =====================================================
 
+ADMIN_LOGS_PER_PAGE = 30
+
+
+def admin_activity_keyboard(page, total_pages):
+    rows = []
+    navigation = []
+
+    if page > 1:
+        navigation.append(InlineKeyboardButton("⬅️ Previous", callback_data=f"admin_activity_page_{page - 1}"))
+
+    navigation.append(InlineKeyboardButton(f"📄 {page}/{max(total_pages, 1)}", callback_data="admin_activity_page_info"))
+
+    if page < total_pages:
+        navigation.append(InlineKeyboardButton("Next ➡️", callback_data=f"admin_activity_page_{page + 1}"))
+
+    if navigation:
+        rows.append(navigation)
+
+    rows.append([InlineKeyboardButton("⬅️ Admin Panel", callback_data="admin_panel")])
+    return InlineKeyboardMarkup(rows)
+
+
+async def edit_admin_activity_message(query, text, markup):
+    """Edit the existing log message; never send a replacement message."""
+    try:
+        await query.edit_message_text(
+            text=text, reply_markup=markup, parse_mode=ParseMode.HTML,
+            disable_web_page_preview=True
+        )
+        return
+    except TelegramError as text_error:
+        if "message is not modified" in str(text_error).lower():
+            return
+
+    try:
+        await query.edit_message_caption(
+            caption=text, reply_markup=markup, parse_mode=ParseMode.HTML
+        )
+    except TelegramError:
+        logger.exception("Unable to edit admin activity log message")
+
+
+async def render_admin_activity_page(query, page=1):
+    total = database.get_admin_activity_count()
+    total_pages = max(1, (total + ADMIN_LOGS_PER_PAGE - 1) // ADMIN_LOGS_PER_PAGE)
+    page = max(1, min(int(page), total_pages))
+    activities = database.get_admin_activity_page(
+        page=page, per_page=ADMIN_LOGS_PER_PAGE
+    ) or []
+
+    lines = [
+        "<b>📜 ADMIN ACTIVITY LOG</b>",
+        f"<i>Page {page}/{total_pages} • Total records: {total} • 30 per page</i>",
+        "━━━━━━━━━━━━━━━━━━"
+    ]
+
+    if not activities:
+        lines.append("No admin activity has been recorded yet.")
+    else:
+        for item in activities:
+            # Keep each record compact so all 30 fit in Telegram's message limit.
+            admin_name = str(item.get("admin_username") or item.get("admin_id") or "Unknown")[:14]
+            action = str(item.get("action") or "UNKNOWN")[:18]
+            target = str(item.get("target_id") or "-")[:12]
+            details = " ".join(str(item.get("details") or "-").split())[:20]
+            created = str(item.get("created_at") or "-")[:16]
+            lines.append(
+                f"<b>#{int(item.get('id') or 0)} {esc(action)}</b> • {esc(admin_name)} • "
+                f"<code>{esc(target)}</code> • {esc(details)} • <code>{esc(created)}</code>"
+            )
+
+    text = "\n━━━━━━━━━━━━━━━━━━\n".join(lines)
+    # Safety guard; compact records should remain below this limit.
+    if len(text) > 3900:
+        text = text[:3800] + "\n<i>Some text shortened to fit Telegram.</i>"
+
+    await edit_admin_activity_message(
+        query, text, admin_activity_keyboard(page, total_pages)
+    )
+
+
 async def admin_activity_log(update, context):
-
     query = update.callback_query
-
     if not private_admin_only(update):
         await deny(query)
         return
-
     await query.answer()
-
     try:
-
-        activities = database.get_admin_activity(
-            limit=30
-        ) or []
-
-        if not activities:
-
-            await show_admin_message(
-                query,
-                "<b>📜 Admin Activity Log</b>\n\n"
-                "No admin activity has been recorded yet.",
-                admin_back_keyboard()
-            )
-
-            return
-
-        lines = [
-            "<b>📜 Admin Activity Log</b>",
-            "<i>Latest 30 activities</i>\n"
-        ]
-
-        for activity in activities:
-
-            admin_id = get_activity_value(
-                activity, "admin_id", 0
-            )
-
-            admin_username = get_activity_value(
-                activity, "admin_username", 1
-            )
-
-            action = get_activity_value(
-                activity, "action", 2
-            )
-
-            target_id = get_activity_value(
-                activity, "target_id", 3
-            )
-
-            details = get_activity_value(
-                activity, "details", 4
-            )
-
-            created_at = get_activity_value(
-                activity, "created_at", 5
-            )
-
-            lines.extend([
-                "━━━━━━━━━━━━━━",
-                f"👤 Reviewer: <b>{esc(admin_username or 'Unknown')}</b>",
-                f"🆔 Admin ID: <code>{esc(admin_id)}</code>",
-                f"⚙️ Action: <b>{esc(action)}</b>",
-                f"🎯 Target ID: <code>{esc(target_id or 'N/A')}</code>",
-                f"📝 Details: {esc(details or 'N/A')}",
-                f"🕒 Time: <code>{esc(created_at or 'N/A')}</code>"
-            ])
-
-        text = "\n".join(lines)
-
-        if len(text) > 4000:
-            text = text[:3900] + "\n\n<i>Log shortened.</i>"
-
-        await show_admin_message(
-            query,
-            text,
-            admin_back_keyboard()
-        )
-
+        await render_admin_activity_page(query, 1)
     except Exception:
-
-        logger.exception(
-            "Unable to load admin activity log"
-        )
-
-        await show_admin_message(
-            query,
-            "Unable to load admin activity log. Check server logs.",
+        logger.exception("Unable to load admin activity log")
+        await edit_admin_activity_message(
+            query, "Unable to load admin activity log. Check server logs.",
             admin_back_keyboard()
         )
+
+
+async def admin_activity_page(update, context):
+    query = update.callback_query
+    if not private_admin_only(update):
+        await deny(query)
+        return
+    await query.answer()
+    try:
+        page = int((query.data or "").rsplit("_", 1)[-1])
+        await render_admin_activity_page(query, page)
+    except Exception:
+        logger.exception("Unable to change admin activity page")
+        await edit_admin_activity_message(
+            query, "Unable to load this log page. Please try again.",
+            admin_back_keyboard()
+        )
+
+
+async def admin_activity_page_info(update, context):
+    query = update.callback_query
+    if not private_admin_only(update):
+        await deny(query)
+        return
+    await query.answer("Use Previous / Next to change pages.")
 
 
 # =====================================================
@@ -1817,6 +1843,20 @@ def register_admin_handlers(application):
         CallbackQueryHandler(
             admin_activity_log,
             pattern=r"^(open_admin_activity_log|admin_activity_log)$"
+        )
+    )
+
+    application.add_handler(
+        CallbackQueryHandler(
+            admin_activity_page,
+            pattern=r"^admin_activity_page_[0-9]+$"
+        )
+    )
+
+    application.add_handler(
+        CallbackQueryHandler(
+            admin_activity_page_info,
+            pattern=r"^admin_activity_page_info$"
         )
     )
 
