@@ -1,3 +1,4 @@
+
 import logging
 import html
 import re
@@ -987,15 +988,33 @@ async def submit_appeal(update, context):
         except TelegramError:
             logger.exception("Admin log channel notification failed for appeal %s", appeal_id)
 
+        # UPDATED: Aesthetic appeal notification for admins and moderators.
         appeal_notification_text = (
-            "📩 <b>NEW APPEAL SUBMITTED</b>\n\n"
-            f"<b>Appeal ID:</b> <code>{escape(str(appeal_id))}</code>\n"
-            f"<b>Report ID:</b> <code>{escape(data['report_id'])}</code>\n"
-            f"<b>User:</b> {escape(query.from_user.full_name)}\n"
-            f"<b>User ID:</b> <code>{query.from_user.id}</code>\n\n"
-            f"<b>Reason:</b>\n{escape(data['description'])}\n\n"
-            f"<b>Related Link:</b> {escape(data['exposure_link'])}\n"
-            "<b>Status:</b> ⏳ Pending Review"
+            "⚖️ <b>NEW APPEAL RECEIVED</b> ⚖️\n"
+            "━━━━━━━━━━━━━━━━━━━━\n"
+            "🚨 <b>THIS IS AN APPEAL — NOT A NEW REPORT</b>\n"
+            "━━━━━━━━━━━━━━━━━━━━\n\n"
+
+            "📋 <b>APPEAL DETAILS</b>\n\n"
+            f"🆔 <b>Appeal ID:</b> <code>{escape(str(appeal_id))}</code>\n"
+            f"📁 <b>Original Report ID:</b> <code>{escape(data['report_id'])}</code>\n\n"
+
+            "👤 <b>USER INFORMATION</b>\n\n"
+            f"👤 <b>Name:</b> {escape(query.from_user.full_name)}\n"
+            f"🆔 <b>User ID:</b> <code>{query.from_user.id}</code>\n\n"
+
+            "📝 <b>APPEAL REASON</b>\n\n"
+            f"{escape(data['description'])}\n\n"
+
+            "🔗 <b>SUPPORTING LINK</b>\n"
+            f"{escape(data['exposure_link'])}\n\n"
+
+            "━━━━━━━━━━━━━━━━━━━━\n"
+            "⏳ <b>STATUS:</b> Pending Review\n"
+            "🛡 <b>ADMIN ACTION REQUIRED</b>\n"
+            "━━━━━━━━━━━━━━━━━━━━\n\n"
+
+            "Please review this appeal and select an action below."
         )
 
         # Notify every configured super admin and every moderator directly.
