@@ -625,6 +625,15 @@ async def show_report_confirmation(update, context):
 
     data = context.user_data.get("report_data", {})
 
+    # Keep the confirmation panel short: the original menu can be a photo
+    # caption, and Telegram limits captions to 1024 characters. Rendering the
+    # full user description here could exceed that limit, hiding the Submit
+    # button even though the description and proof link were saved.
+    description = str(data.get("description") or "")
+    description_preview = description[:250]
+    if len(description) > 250:
+        description_preview += "..."
+
     text = (
         "<b>Review Your Report</b>\n\n"
         f"<b>Username:</b> @{escape(data.get('scammer_username'))}\n"
@@ -632,8 +641,9 @@ async def show_report_confirmation(update, context):
         f"<b>Display Name:</b> {escape(data.get('scammer_name'))}\n"
         f"<b>Amount:</b> {escape(data.get('amount'))} "
         f"{escape(data.get('currency'))}\n"
-        f"<b>Description:</b>\n{escape(data.get('description'))}\n\n"
+        f"<b>Description preview:</b>\n{escape(description_preview)}\n\n"
         f"<b>Proof:</b> {escape(data.get('proof_link'))}\n\n"
+        "The complete description will be included in your submitted report.\n"
         "After submission, your report will be sent to the administrators for review."
     )
 
