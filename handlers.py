@@ -857,6 +857,26 @@ async def start_appeal(update, context):
         )
         return
 
+    # Do not let the same user start another appeal while this report's
+    # previous appeal is still waiting for an admin decision.
+    existing_appeals = database.get_user_appeals(query.from_user.id)
+    pending_appeal = next(
+        (
+            appeal for appeal in existing_appeals
+            if str(appeal.get("report_id")) == str(report_id)
+            and str(appeal.get("status") or "").strip().lower() == "pending"
+        ),
+        None
+    )
+
+    if pending_appeal:
+        await query.answer(
+            f"⏳ Your appeal is already pending (Appeal ID: {pending_appeal.get('appeal_id')}). "
+            "Please wait for the admin to approve or reject it.",
+            show_alert=True
+        )
+        return
+
     # Answer only after eligibility checks pass; error branches above
     # already answer with their own alert.
     await query.answer()
